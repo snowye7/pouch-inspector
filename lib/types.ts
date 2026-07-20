@@ -30,6 +30,15 @@ export interface AllowanceDelegate {
   allowances: TokenAllowance[];
 }
 
+export interface SafeTokenBalance {
+  tokenAddress: Address;
+  name: string;
+  symbol: string;
+  decimals: number;
+  balance: string;
+  formattedBalance: string;
+}
+
 export interface InspectionResult {
   chain: {
     id: SupportedChainId;
@@ -43,6 +52,7 @@ export interface InspectionResult {
     address: Address;
     balance: string;
     formattedBalance: string;
+    tokenBalances: SafeTokenBalance[];
     owners: Address[];
     threshold: number;
     nonce: string;

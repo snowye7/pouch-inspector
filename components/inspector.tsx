@@ -17,12 +17,15 @@ import {
   WalletCards,
   XCircle,
 } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import type { SupportedChainId } from "@/lib/chains";
+import { getTrackedToken } from "@/lib/tokens";
 import type {
   AllowanceDelegate,
   InspectionResult,
+  SafeTokenBalance,
   TokenAllowance,
 } from "@/lib/types";
 
@@ -151,14 +154,36 @@ function LoadingState() {
   );
 }
 
+function TrackedBalance({
+  balance,
+  chainId,
+}: {
+  balance: SafeTokenBalance;
+  chainId: SupportedChainId;
+}) {
+  const token = getTrackedToken(chainId, balance.tokenAddress);
+  if (!token) return null;
+
+  return (
+    <div className="tracked-balance" title={token.fullName}>
+      <Image src={token.icon} alt="" width={38} height={38} />
+      <span>{token.name}</span>
+      <strong className="mono">{balance.formattedBalance}</strong>
+    </div>
+  );
+}
+
 function AllowanceRow({
   allowance,
   explorer,
+  chainId,
 }: {
   allowance: TokenAllowance;
   explorer: string;
+  chainId: SupportedChainId;
 }) {
   const percentage = allowancePercentage(allowance);
+  const trackedToken = getTrackedToken(chainId, allowance.tokenAddress);
   const status = {
     unlimited: { label: "无限额", className: "status-unlimited" },
     exhausted: { label: "已用尽", className: "status-exhausted" },
@@ -169,13 +194,17 @@ function AllowanceRow({
     <tr>
       <td className="token-cell">
         <div className="token-identity">
-          <span className="token-mark">{allowance.symbol.slice(0, 1).toUpperCase()}</span>
+          {trackedToken ? (
+            <Image className="token-logo" src={trackedToken.icon} alt="" width={42} height={42} />
+          ) : (
+            <span className="token-mark">{allowance.symbol.slice(0, 1).toUpperCase()}</span>
+          )}
           <div>
             <div className="token-title-row">
-              <h4>{allowance.symbol}</h4>
+              <h4>{trackedToken?.name ?? allowance.symbol}</h4>
               <span className={`token-status ${status.className}`}>{status.label}</span>
             </div>
-            <p>{allowance.name}</p>
+            <p>{trackedToken?.fullName ?? allowance.name}</p>
           </div>
         </div>
         <div className="token-contract">
@@ -227,10 +256,12 @@ function DelegateCard({
   delegate,
   index,
   explorer,
+  chainId,
 }: {
   delegate: AllowanceDelegate;
   index: number;
   explorer: string;
+  chainId: SupportedChainId;
 }) {
   return (
     <article className="delegate-card">
@@ -275,6 +306,7 @@ function DelegateCard({
                   key={allowance.tokenAddress}
                   allowance={allowance}
                   explorer={explorer}
+                  chainId={chainId}
                 />
               ))}
             </tbody>
@@ -341,6 +373,16 @@ function Results({ result }: { result: InspectionResult }) {
             detail={`序号 ${result.safe.nonce}`}
           />
         </div>
+
+        <div className="tracked-balances">
+          {result.safe.tokenBalances.map((balance) => (
+            <TrackedBalance
+              key={balance.tokenAddress}
+              balance={balance}
+              chainId={result.chain.id}
+            />
+          ))}
+        </div>
       </section>
 
       <section className="content-section">
@@ -376,7 +418,7 @@ function Results({ result }: { result: InspectionResult }) {
             </span>
             {result.allowanceModule.deployed && (
               <span className={`module-state ${result.allowanceModule.enabled ? "enabled" : "disabled"}`}>
-                {result.allowanceModule.enabled ? "荷包已启用" : "荷包未启用"}
+                {result.allowanceModule.enabled ? "限额模块已启用" : "限额模块未启用"}
               </span>
             )}
           </div>
@@ -411,6 +453,7 @@ function Results({ result }: { result: InspectionResult }) {
                 delegate={delegate}
                 index={index}
                 explorer={result.chain.explorerUrl}
+                chainId={result.chain.id}
               />
             ))}
           </div>

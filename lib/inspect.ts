@@ -11,9 +11,11 @@ import {
   getRpcTransport,
   type SupportedChainId,
 } from "./chains";
+import { getTrackedToken, getTrackedTokens } from "./tokens";
 import type {
   AllowanceDelegate,
   InspectionResult,
+  SafeTokenBalance,
   TokenAllowance,
 } from "./types";
 
@@ -59,6 +61,35 @@ async function withFallback<T>(promise: Promise<T>, fallbackValue: T) {
   }
 }
 
+async function getSafeTokenBalances(
+  client: ReturnType<typeof createPublicClient>,
+  safeAddress: Address,
+  chainId: SupportedChainId,
+) {
+  return Promise.all(
+    getTrackedTokens(chainId).map(async (token) => {
+      const balance = await withFallback(
+        client.readContract({
+          address: token.contract,
+          abi: erc20Abi,
+          functionName: "balanceOf",
+          args: [safeAddress],
+        }),
+        0n,
+      );
+
+      return {
+        tokenAddress: token.contract,
+        name: token.name,
+        symbol: token.symbol,
+        decimals: token.precision,
+        balance: balance.toString(),
+        formattedBalance: displayAmount(balance, token.precision),
+      };
+    }),
+  );
+}
+
 async function getAllDelegates(
   client: ReturnType<typeof createPublicClient>,
   moduleAddress: Address,
@@ -96,8 +127,10 @@ async function getTokenAllowance(
   safeAddress: Address,
   delegateAddress: Address,
   tokenAddress: Address,
+  chainId: SupportedChainId,
 ): Promise<TokenAllowance> {
   const isNative = tokenAddress.toLowerCase() === NATIVE_TOKEN_ADDRESS;
+  const trackedToken = getTrackedToken(chainId, tokenAddress);
 
   const allowancePromise = client.readContract({
     address: moduleAddress,
@@ -120,6 +153,8 @@ async function getTokenAllowance(
 
   const namePromise = isNative
     ? Promise.resolve("BitTorrent")
+    : trackedToken
+      ? Promise.resolve(trackedToken.fullName)
     : withFallback(
         client.readContract({
           address: tokenAddress,
@@ -131,6 +166,8 @@ async function getTokenAllowance(
 
   const symbolPromise = isNative
     ? Promise.resolve("BTT")
+    : trackedToken
+      ? Promise.resolve(trackedToken.name)
     : withFallback(
         client.readContract({
           address: tokenAddress,
@@ -142,6 +179,8 @@ async function getTokenAllowance(
 
   const decimalsPromise = isNative
     ? Promise.resolve(18)
+    : trackedToken
+      ? Promise.resolve(trackedToken.precision)
     : withFallback(
         client.readContract({
           address: tokenAddress,
@@ -191,6 +230,7 @@ async function getDelegateDetails(
   safeAddress: Address,
   delegateAddress: Address,
   ownerSet: Set<string>,
+  chainId: SupportedChainId,
 ): Promise<AllowanceDelegate> {
   const tokenAddresses = await client.readContract({
     address: moduleAddress,
@@ -207,6 +247,7 @@ async function getDelegateDetails(
         safeAddress,
         delegateAddress,
         getAddress(tokenAddress),
+        chainId,
       ),
     ),
   );
@@ -249,13 +290,15 @@ export async function inspectSafe(
   let threshold: bigint;
   let nonce: bigint;
   let version: string;
+  let tokenBalances: SafeTokenBalance[];
 
   try {
-    [owners, threshold, nonce, version] = await Promise.all([
+    [owners, threshold, nonce, version, tokenBalances] = await Promise.all([
       client.readContract({ address, abi: safeAbi, functionName: "getOwners" }),
       client.readContract({ address, abi: safeAbi, functionName: "getThreshold" }),
       client.readContract({ address, abi: safeAbi, functionName: "nonce" }),
       client.readContract({ address, abi: safeAbi, functionName: "VERSION" }),
+      getSafeTokenBalances(client, address, chainId),
     ]);
   } catch {
     throw new InspectionError(
@@ -293,6 +336,7 @@ export async function inspectSafe(
           address,
           delegateAddress,
           ownerSet,
+          chainId,
         ),
       ),
     );
@@ -311,6 +355,7 @@ export async function inspectSafe(
       address,
       balance: balance.toString(),
       formattedBalance: displayAmount(balance, config.chain.nativeCurrency.decimals),
+      tokenBalances,
       owners: normalizedOwners,
       threshold: Number(threshold),
       nonce: nonce.toString(),
