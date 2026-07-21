@@ -7,6 +7,12 @@
 - 检查当前 Allowance Module 是否已部署、是否被 Safe 启用
 - 分页读取限额成员（delegates）
 - 读取每个成员的 token、总额度、已用、剩余、重置周期、下次重置时间与 nonce
+- 使用 Privy 连接 Safe owner 钱包
+- 添加、删除 Safe owner（保持现有签名阈值）
+- 开启、关闭 Allowance Module
+- 添加、删除限额成员，新增或修改成员的代币限额与重置周期
+- Safe owner 可从荷包转出三种已跟踪代币
+- 限额成员可按每种代币的剩余额度直接转账
 - 不调用 cpcash 后端、索引器或数据库
 
 ## 本地启动
@@ -42,6 +48,7 @@ cp .env.example .env.local
 | `BTTC_MAINNET_RPC_URLS` | 199 RPC，多个地址用逗号分隔 |
 | `SPENDING_LIMIT_MODULE_ADDRESS_1029` | 1029 Allowance Module 地址 |
 | `SPENDING_LIMIT_MODULE_ADDRESS_199` | 199 Allowance Module 地址 |
+| `NEXT_PUBLIC_PRIVY_APP_ID` | Privy 控制台中的公开 App ID；未配置时保持只读模式 |
 
 RPC 会按顺序自动降级。并发 `eth_call` 使用 JSON-RPC batch，减少公共 RPC 的请求压力。
 
@@ -69,3 +76,5 @@ bun run build
 - Allowance Module: `getDelegates / getTokens / getTokenAllowance`
 
 `getTokenAllowance` 的五项值按 `amount / spent / resetTimeMin / lastResetMin / nonce` 展示。
+
+合约写入统一封装在 `lib/safe-contract.ts`，通过 Privy 提供的 EIP-1193 provider 和 viem 完成签名、发送及回执校验。当前写入流程支持签名阈值为 1 的 Safe；阈值大于 1 时页面保持只读并提示需要多签提案流程。

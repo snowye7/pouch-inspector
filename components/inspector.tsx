@@ -10,18 +10,28 @@ import {
   Gauge,
   KeyRound,
   LoaderCircle,
+  LogOut,
+  Pencil,
+  Plus,
   Search,
+  Send,
   ShieldCheck,
+  Trash2,
   TriangleAlert,
   Users,
+  Wallet,
   WalletCards,
   XCircle,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { formatUnits, getAddress, isAddress, parseUnits, zeroAddress, type Address, type Hash } from "viem";
+import { useWalletConnection } from "@/components/providers";
+import { toast } from "@/components/ui/sonner";
 import type { SupportedChainId } from "@/lib/chains";
-import { getTrackedToken } from "@/lib/tokens";
+import { SafeContract } from "@/lib/safe-contract";
+import { getTrackedToken, getTrackedTokens } from "@/lib/tokens";
 import type {
   AllowanceDelegate,
   InspectionResult,
@@ -37,6 +47,55 @@ interface InspectorProps {
 interface RecentSearch {
   address: string;
   chainId: SupportedChainId;
+}
+
+type EditorState =
+  | { kind: "owner" }
+  | { kind: "delegate" }
+  | {
+      kind: "allowance";
+      delegate: Address;
+      mode: "create" | "amount" | "reset";
+      allowance?: TokenAllowance;
+    }
+  | null;
+
+type AllowanceSubmission =
+  | {
+      mode: "create";
+      delegateAddress: Address;
+      tokenAddress: Address;
+      amount: string;
+      decimals: number;
+      resetTimeMinutes: number;
+    }
+  | {
+      mode: "amount";
+      delegateAddress: Address;
+      tokenAddress: Address;
+      amount: string;
+      decimals: number;
+    }
+  | {
+      mode: "reset";
+      delegateAddress: Address;
+      tokenAddress: Address;
+      resetTimeMinutes: number;
+    };
+
+type ContractAction = (contract: SafeContract) => Promise<Hash | undefined>;
+
+type TransferState =
+  | { kind: "owner"; balances: SafeTokenBalance[] }
+  | { kind: "delegate"; allowance: TokenAllowance }
+  | null;
+
+interface TransferSubmission {
+  kind: "owner" | "delegate";
+  tokenAddress: Address;
+  recipientAddress: Address;
+  amount: string;
+  decimals: number;
 }
 
 const RECENT_SEARCHES_KEY = "pouch-inspector-recent";
@@ -58,7 +117,7 @@ function formatDate(value: string) {
 }
 
 function formatPeriod(minutes: number) {
-  if (minutes === 0) return "不自动重置";
+  if (minutes === 0) return "永不自动重置";
   if (minutes % 43_200 === 0) return `${minutes / 43_200} 个月`;
   if (minutes % 10_080 === 0) return `${minutes / 10_080} 周`;
   if (minutes % 1_440 === 0) return `${minutes / 1_440} 天`;
@@ -76,6 +135,24 @@ function allowancePercentage(allowance: TokenAllowance) {
 
 function avatarHue(address: string) {
   return Number.parseInt(address.slice(2, 8), 16) % 360;
+}
+
+function friendlyContractError(error: unknown) {
+  const errorObject = typeof error === "object" && error !== null
+    ? error as { message?: string; shortMessage?: string }
+    : undefined;
+  const message = errorObject?.shortMessage ?? errorObject?.message ?? String(error);
+  const normalizedMessage = message.toLowerCase();
+
+  if (
+    normalizedMessage.includes("user rejected") ||
+    normalizedMessage.includes("request rejected") ||
+    normalizedMessage.includes("user denied")
+  ) {
+    return "你已取消钱包操作，未发送任何交易。";
+  }
+
+  return message || "链上操作失败，请重试。";
 }
 
 function CopyButton({ value, label = "复制" }: { value: string; label?: string }) {
@@ -154,6 +231,450 @@ function LoadingState() {
   );
 }
 
+function WalletButton() {
+  const wallet = useWalletConnection();
+
+  if (!wallet.configured) {
+    return (
+      <span className="wallet-config-warning" title="缺少 NEXT_PUBLIC_PRIVY_APP_ID">
+        钱包未配置
+      </span>
+    );
+  }
+
+  if (!wallet.ready) {
+    return <button className="wallet-button" type="button" disabled><LoaderCircle className="spin" size={15} />初始化</button>;
+  }
+
+  return wallet.authenticated && wallet.address ? (
+    <div className="wallet-session">
+      <span className="mono">{shortAddress(wallet.address, 6, 4)}</span>
+      <button type="button" onClick={() => void wallet.logout()} aria-label="退出">
+        <LogOut size={15} />
+      </button>
+    </div>
+  ) : (
+    <button className="wallet-button" type="button" onClick={wallet.login}>
+      <Wallet size={16} /> 钱包登录
+    </button>
+  );
+}
+
+function ManagementDialog({
+  editor,
+  chainId,
+  busy,
+  onClose,
+  onSubmitAddress,
+  onSubmitAllowance,
+}: {
+  editor: Exclude<EditorState, null>;
+  chainId: SupportedChainId;
+  busy: boolean;
+  onClose: () => void;
+  onSubmitAddress: (address: Address) => void;
+  onSubmitAllowance: (options: AllowanceSubmission) => void;
+}) {
+  const existingAllowance = editor.kind === "allowance" ? editor.allowance : undefined;
+  const allowanceMode = editor.kind === "allowance" ? editor.mode : "create";
+  const trackedTokens = getTrackedTokens(chainId);
+  const initialToken = existingAllowance?.tokenAddress ?? trackedTokens[0]?.contract;
+  const [addressValue, setAddressValue] = useState("");
+  const [tokenAddress, setTokenAddress] = useState<Address | undefined>(initialToken);
+  const [tokenMenuOpen, setTokenMenuOpen] = useState(false);
+  const [amount, setAmount] = useState(
+    existingAllowance ? formatUnits(BigInt(existingAllowance.amount), existingAllowance.decimals) : "100",
+  );
+  const [resetMinutes, setResetMinutes] = useState(
+    String(existingAllowance?.resetTimeMinutes ?? 1_440),
+  );
+  const [validationError, setValidationError] = useState("");
+
+  const tokenOptions = useMemo(() => {
+    const options = trackedTokens.map((token) => ({
+      address: token.contract,
+      name: token.name,
+      decimals: token.precision,
+    }));
+    if (existingAllowance && !options.some((option) => option.address.toLowerCase() === existingAllowance.tokenAddress.toLowerCase())) {
+      options.unshift({
+        address: existingAllowance.tokenAddress,
+        name: existingAllowance.symbol,
+        decimals: existingAllowance.decimals,
+      });
+    }
+    return options;
+  }, [existingAllowance, trackedTokens]);
+  const selectedToken = tokenOptions.find(
+    (option) => option.address.toLowerCase() === tokenAddress?.toLowerCase(),
+  );
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setValidationError("");
+
+    if (editor.kind === "owner" || editor.kind === "delegate") {
+      if (!isAddress(addressValue, { strict: false })) {
+        setValidationError("请输入有效的 EVM 地址。");
+        return;
+      }
+      onSubmitAddress(getAddress(addressValue));
+      return;
+    }
+
+    if (!tokenAddress) {
+      setValidationError("请选择代币。");
+      return;
+    }
+    const token = tokenOptions.find((option) => option.address.toLowerCase() === tokenAddress.toLowerCase());
+    if (!token) return;
+    if (allowanceMode === "create" || allowanceMode === "amount") {
+      if (!amount.trim() || !/^\d+(?:\.\d+)?$/.test(amount.trim())) {
+        setValidationError("请输入有效的非负限额。");
+        return;
+      }
+    }
+    const parsedMinutes = Number(resetMinutes);
+    if (
+      (allowanceMode === "create" || allowanceMode === "reset") &&
+      (!Number.isInteger(parsedMinutes) || parsedMinutes < 0)
+    ) {
+      setValidationError("重置周期必须是非负整数分钟数。");
+      return;
+    }
+
+    const target = { delegateAddress: editor.delegate, tokenAddress };
+    if (allowanceMode === "amount") {
+      onSubmitAllowance({
+        ...target,
+        mode: "amount",
+        amount: amount.trim(),
+        decimals: token.decimals,
+      });
+    } else if (allowanceMode === "reset") {
+      onSubmitAllowance({ ...target, mode: "reset", resetTimeMinutes: parsedMinutes });
+    } else {
+      onSubmitAllowance({
+        ...target,
+        mode: "create",
+        amount: amount.trim(),
+        decimals: token.decimals,
+        resetTimeMinutes: parsedMinutes,
+      });
+    }
+  }
+
+  const title = editor.kind === "owner"
+    ? "添加荷包拥有者"
+    : editor.kind === "delegate"
+      ? "添加限额成员"
+      : allowanceMode === "amount"
+        ? "修改成员限额"
+        : allowanceMode === "reset"
+          ? "修改重置周期"
+          : "配置成员限额";
+
+  return (
+    <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => {
+      if (event.currentTarget === event.target && !busy) onClose();
+    }}>
+      <section className="management-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+        <header>
+          <div>
+            <span>链上操作</span>
+            <h2 id="dialog-title">{title}</h2>
+          </div>
+          <button className="icon-button" type="button" onClick={onClose} disabled={busy} aria-label="关闭">
+            <XCircle size={18} />
+          </button>
+        </header>
+        <form onSubmit={submit}>
+          <fieldset disabled={busy}>
+            {editor.kind === "owner" || editor.kind === "delegate" ? (
+              <label>
+                <span>{editor.kind === "owner" ? "新拥有者地址" : "成员地址"}</span>
+                <input
+                  autoFocus
+                  value={addressValue}
+                  onChange={(event) => setAddressValue(event.target.value)}
+                  placeholder="0x…"
+                  className="mono"
+                />
+              </label>
+            ) : (
+              <>
+                <label>
+                  <span>代币</span>
+                  <div
+                    className="token-select"
+                    onBlur={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget)) setTokenMenuOpen(false);
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="token-select-trigger"
+                      aria-haspopup="listbox"
+                      aria-expanded={tokenMenuOpen}
+                      disabled={Boolean(existingAllowance)}
+                      onClick={() => setTokenMenuOpen((open) => !open)}
+                    >
+                      <span className="token-select-value">
+                        <strong>{selectedToken?.name ?? "选择代币"}</strong>
+                        {selectedToken ? <small className="mono">{shortAddress(selectedToken.address, 8, 6)}</small> : null}
+                      </span>
+                      <ChevronDown className={tokenMenuOpen ? "open" : ""} size={18} />
+                    </button>
+                    {tokenMenuOpen ? (
+                      <div className="token-select-menu" role="listbox" aria-label="代币列表">
+                        {tokenOptions.map((option) => {
+                          const selected = option.address.toLowerCase() === tokenAddress?.toLowerCase();
+                          return (
+                            <button
+                              key={option.address}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              onClick={() => {
+                                setTokenAddress(option.address);
+                                setTokenMenuOpen(false);
+                              }}
+                            >
+                              <span>
+                                <strong>{option.name}</strong>
+                                <small className="mono">{option.address}</small>
+                              </span>
+                              {selected ? <Check size={16} /> : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                </label>
+                <div className={allowanceMode === "create" ? "dialog-field-grid" : "dialog-single-field"}>
+                  {allowanceMode !== "reset" ? (
+                    <label>
+                      <span>限额数量</span>
+                      <input
+                        autoFocus
+                        inputMode="decimal"
+                        value={amount}
+                        onChange={(event) => setAmount(event.target.value)}
+                        placeholder="0.00"
+                      />
+                    </label>
+                  ) : null}
+                  {allowanceMode !== "amount" ? (
+                    <label>
+                      <span>重置周期（分钟）</span>
+                      <input
+                        autoFocus={allowanceMode === "reset"}
+                        inputMode="numeric"
+                        value={resetMinutes}
+                        onChange={(event) => setResetMinutes(event.target.value)}
+                        placeholder="1440"
+                      />
+                    </label>
+                  ) : null}
+                </div>
+                {allowanceMode === "amount" && existingAllowance ? (
+                  <div className="preserved-setting">
+                    <span>重置周期保持不变</span>
+                    <strong>{formatPeriod(existingAllowance.resetTimeMinutes)}</strong>
+                  </div>
+                ) : null}
+                {allowanceMode === "reset" && existingAllowance ? (
+                  <div className="preserved-setting">
+                    <span>限额保持不变</span>
+                    <strong>{existingAllowance.formattedAmount} {existingAllowance.symbol}</strong>
+                  </div>
+                ) : null}
+                {allowanceMode !== "amount" ? (
+                  <p className="dialog-hint">
+                    0 分钟表示永不自动恢复已使用额度；1 天为 1440 分钟。
+                  </p>
+                ) : null}
+              </>
+            )}
+          </fieldset>
+          {validationError ? <p className="dialog-error">{validationError}</p> : null}
+          <footer>
+            <button type="button" className="secondary-button" onClick={onClose} disabled={busy}>取消</button>
+            <button type="submit" className="primary-button" disabled={busy}>
+              {busy ? <LoaderCircle className="spin" size={16} /> : null}
+              {busy ? "等待钱包与链上确认" : "确认操作"}
+            </button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function TransferDialog({
+  transfer,
+  chainId,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  transfer: Exclude<TransferState, null>;
+  chainId: SupportedChainId;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (submission: TransferSubmission) => void;
+}) {
+  const choices = useMemo(() => {
+    if (transfer.kind === "delegate") {
+      const allowance = transfer.allowance;
+      return [{
+        address: allowance.tokenAddress,
+        name: getTrackedToken(chainId, allowance.tokenAddress)?.name ?? allowance.symbol,
+        decimals: allowance.decimals,
+        available: BigInt(allowance.remaining),
+        formattedAvailable: allowance.formattedRemaining,
+      }];
+    }
+    return transfer.balances.map((balance) => ({
+      address: balance.tokenAddress,
+      name: getTrackedToken(chainId, balance.tokenAddress)?.name ?? balance.symbol,
+      decimals: balance.decimals,
+      available: BigInt(balance.balance),
+      formattedAvailable: balance.formattedBalance,
+    }));
+  }, [chainId, transfer]);
+  const [tokenAddress, setTokenAddress] = useState<Address | undefined>(choices[0]?.address);
+  const [recipient, setRecipient] = useState("");
+  const [amount, setAmount] = useState("");
+  const [validationError, setValidationError] = useState("");
+  const selectedToken = choices.find(
+    (choice) => choice.address.toLowerCase() === tokenAddress?.toLowerCase(),
+  );
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setValidationError("");
+    if (!selectedToken) {
+      setValidationError("请选择转账代币。");
+      return;
+    }
+    if (!isAddress(recipient, { strict: false })) {
+      setValidationError("请输入有效的收款地址。");
+      return;
+    }
+    if (getAddress(recipient) === zeroAddress) {
+      setValidationError("收款地址不能是零地址。");
+      return;
+    }
+    if (!/^\d+(?:\.\d+)?$/.test(amount.trim())) {
+      setValidationError("请输入有效的转账数量。");
+      return;
+    }
+    let parsedAmount: bigint;
+    try {
+      parsedAmount = parseUnits(amount.trim(), selectedToken.decimals);
+    } catch {
+      setValidationError(`数量最多支持 ${selectedToken.decimals} 位小数。`);
+      return;
+    }
+    if (parsedAmount <= 0n) {
+      setValidationError("转账数量必须大于 0。");
+      return;
+    }
+    if (parsedAmount > selectedToken.available) {
+      setValidationError(transfer.kind === "delegate" ? "转账数量超过可用限额。" : "转账数量超过荷包余额。");
+      return;
+    }
+
+    onSubmit({
+      kind: transfer.kind,
+      tokenAddress: selectedToken.address,
+      recipientAddress: getAddress(recipient),
+      amount: amount.trim(),
+      decimals: selectedToken.decimals,
+    });
+  }
+
+  return (
+    <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => {
+      if (event.currentTarget === event.target && !busy) onClose();
+    }}>
+      <section className="management-dialog transfer-dialog" role="dialog" aria-modal="true" aria-labelledby="transfer-dialog-title">
+        <header>
+          <div>
+            <span>{transfer.kind === "owner" ? "Safe Owner" : "Allowance Delegate"}</span>
+            <h2 id="transfer-dialog-title">{transfer.kind === "owner" ? "从荷包转账" : "使用限额转账"}</h2>
+          </div>
+          <button className="icon-button" type="button" onClick={onClose} disabled={busy} aria-label="关闭">
+            <XCircle size={18} />
+          </button>
+        </header>
+        <form onSubmit={submit}>
+          <fieldset disabled={busy}>
+            <div className="transfer-token-field">
+              <span>选择代币</span>
+              <div className="transfer-token-list" role="radiogroup" aria-label="选择转账代币">
+                {choices.map((choice) => {
+                  const selected = choice.address.toLowerCase() === tokenAddress?.toLowerCase();
+                  const token = getTrackedToken(chainId, choice.address);
+                  return (
+                    <button
+                      key={choice.address}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={selected ? "selected" : ""}
+                      onClick={() => setTokenAddress(choice.address)}
+                    >
+                      {token ? <Image src={token.icon} alt="" width={28} height={28} /> : null}
+                      <span><strong>{choice.name}</strong><small>可用 {choice.formattedAvailable}</small></span>
+                      {selected ? <Check size={15} /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <label>
+              <span>收款地址</span>
+              <input
+                autoFocus
+                className="mono"
+                value={recipient}
+                onChange={(event) => setRecipient(event.target.value)}
+                placeholder="0x…"
+                spellCheck={false}
+              />
+            </label>
+            <label>
+              <span>转账数量</span>
+              <div className="amount-input-wrap">
+                <input
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(event) => setAmount(event.target.value)}
+                  placeholder="0.00"
+                />
+                <button type="button" onClick={() => {
+                  if (selectedToken) setAmount(formatUnits(selectedToken.available, selectedToken.decimals));
+                }}>全部</button>
+              </div>
+            </label>
+          </fieldset>
+          {validationError ? <p className="dialog-error">{validationError}</p> : null}
+          <footer>
+            <button type="button" className="secondary-button" onClick={onClose} disabled={busy}>取消</button>
+            <button type="submit" className="primary-button" disabled={busy}>
+              {busy ? <LoaderCircle className="spin" size={16} /> : <Send size={16} />}
+              {busy ? "等待链上确认" : "确认转账"}
+            </button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  );
+}
+
 function TrackedBalance({
   balance,
   chainId,
@@ -177,10 +698,22 @@ function AllowanceRow({
   allowance,
   explorer,
   chainId,
+  canManage,
+  canTransfer,
+  transferBusy,
+  onEditAmount,
+  onEditReset,
+  onTransfer,
 }: {
   allowance: TokenAllowance;
   explorer: string;
   chainId: SupportedChainId;
+  canManage: boolean;
+  canTransfer: boolean;
+  transferBusy: boolean;
+  onEditAmount: () => void;
+  onEditReset: () => void;
+  onTransfer: () => void;
 }) {
   const percentage = allowancePercentage(allowance);
   const trackedToken = getTrackedToken(chainId, allowance.tokenAddress);
@@ -233,7 +766,12 @@ function AllowanceRow({
       </td>
       <td className="numeric-cell"><strong>{allowance.formattedSafeBalance}</strong></td>
       <td className="numeric-cell">
-        <strong>{allowance.status === "unlimited" ? "不限" : allowance.formattedAmount}</strong>
+        <div className="editable-value">
+          <strong>{allowance.status === "unlimited" ? "不限" : allowance.formattedAmount}</strong>
+          <button type="button" onClick={onEditAmount} disabled={!canManage} aria-label="修改限额">
+            <Pencil size={13} />
+          </button>
+        </div>
       </td>
       <td className="numeric-cell usage-cell">
         <strong>{allowance.formattedSpent}</strong>
@@ -245,9 +783,26 @@ function AllowanceRow({
         <strong>{allowance.status === "unlimited" ? "不限" : allowance.formattedRemaining}</strong>
       </td>
       <td className="reset-cell">
-        <strong>{formatPeriod(allowance.resetTimeMinutes)}</strong>
+        <div className="editable-value reset-value">
+          <strong>{formatPeriod(allowance.resetTimeMinutes)}</strong>
+          <button type="button" onClick={onEditReset} disabled={!canManage} aria-label="修改重置周期">
+            <Pencil size={13} />
+          </button>
+        </div>
         <span>{allowance.nextResetAt ? `${formatDate(allowance.nextResetAt)} 重置` : "无下次重置"}</span>
       </td>
+      {canTransfer ? (
+        <td className="transfer-cell">
+          <button
+            className="secondary-button compact"
+            type="button"
+            onClick={onTransfer}
+            disabled={transferBusy || BigInt(allowance.remaining) === 0n || BigInt(allowance.safeBalance) === 0n}
+          >
+            <Send size={13} /> 转账
+          </button>
+        </td>
+      ) : null}
     </tr>
   );
 }
@@ -257,11 +812,23 @@ function DelegateCard({
   index,
   explorer,
   chainId,
+  canManage,
+  canTransfer,
+  busy,
+  onEditAllowance,
+  onTransfer,
+  onRemove,
 }: {
   delegate: AllowanceDelegate;
   index: number;
   explorer: string;
   chainId: SupportedChainId;
+  canManage: boolean;
+  canTransfer: boolean;
+  busy: boolean;
+  onEditAllowance: (allowance?: TokenAllowance, mode?: "amount" | "reset") => void;
+  onTransfer: (allowance: TokenAllowance) => void;
+  onRemove: () => void;
 }) {
   return (
     <article className="delegate-card">
@@ -281,9 +848,17 @@ function DelegateCard({
             <AddressLink address={delegate.address} explorer={explorer} />
           </div>
         </div>
-        <div className="allowance-count">
-          <span>{delegate.allowances.length}</span>
-          项额度
+        <div className="delegate-controls">
+          <div className="allowance-count">
+            <span>{delegate.allowances.length}</span>
+            项额度
+          </div>
+          <button className="secondary-button compact" type="button" onClick={() => onEditAllowance()} disabled={!canManage || busy}>
+            <Plus size={14} /> 配置额度
+          </button>
+          <button className="danger-icon-button" type="button" onClick={onRemove} disabled={!canManage || busy} aria-label="删除限额成员">
+            <Trash2 size={16} />
+          </button>
         </div>
       </header>
 
@@ -298,6 +873,7 @@ function DelegateCard({
                 <th scope="col">已使用</th>
                 <th scope="col">剩余可用</th>
                 <th scope="col">重置</th>
+                {canTransfer ? <th scope="col">操作</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -307,6 +883,12 @@ function DelegateCard({
                   allowance={allowance}
                   explorer={explorer}
                   chainId={chainId}
+                  canManage={canManage && !busy}
+                  canTransfer={canTransfer}
+                  transferBusy={busy}
+                  onEditAmount={() => onEditAllowance(allowance, "amount")}
+                  onEditReset={() => onEditAllowance(allowance, "reset")}
+                  onTransfer={() => onTransfer(allowance)}
                 />
               ))}
             </tbody>
@@ -319,10 +901,37 @@ function DelegateCard({
   );
 }
 
-function Results({ result }: { result: InspectionResult }) {
+function Results({
+  result,
+  canManage,
+  busy,
+  walletAddress,
+  onOpenEditor,
+  onRemoveOwner,
+  onToggleModule,
+  onRemoveDelegate,
+  onOwnerTransfer,
+  onDelegateTransfer,
+}: {
+  result: InspectionResult;
+  canManage: boolean;
+  busy: boolean;
+  walletAddress?: Address;
+  onOpenEditor: (editor: Exclude<EditorState, null>) => void;
+  onRemoveOwner: (owner: Address) => void;
+  onToggleModule: () => void;
+  onRemoveDelegate: (delegate: Address) => void;
+  onOwnerTransfer: () => void;
+  onDelegateTransfer: (allowance: TokenAllowance) => void;
+}) {
   const totalAllowances = result.allowanceModule.delegates.reduce(
     (sum, delegate) => sum + delegate.allowances.length,
     0,
+  );
+  const ownerWalletConnected = Boolean(
+    walletAddress && result.safe.owners.some(
+      (owner) => owner.toLowerCase() === walletAddress.toLowerCase(),
+    ),
   );
 
   return (
@@ -344,7 +953,14 @@ function Results({ result }: { result: InspectionResult }) {
           <div>
             <h2>荷包概览</h2>
           </div>
-          <span className="version-badge">Safe {result.safe.version}</span>
+          <div className="safe-heading-actions">
+            <span className="version-badge">Safe {result.safe.version}</span>
+            {ownerWalletConnected ? (
+              <button className="primary-button compact" type="button" onClick={onOwnerTransfer} disabled={!canManage || busy}>
+                <Send size={14} /> 荷包转账
+              </button>
+            ) : null}
+          </div>
         </div>
 
         <AddressLink address={result.safe.address} explorer={result.chain.explorerUrl} />
@@ -390,8 +1006,22 @@ function Results({ result }: { result: InspectionResult }) {
           <div>
             <h2>荷包拥有者</h2>
           </div>
-          <span className="count-badge">{result.safe.owners.length}</span>
+          <div className="section-actions">
+            <span className="count-badge">{result.safe.owners.length}</span>
+            <button className="primary-button compact" type="button" onClick={() => onOpenEditor({ kind: "owner" })} disabled={!canManage || busy}>
+              <Plus size={15} /> 添加拥有者
+            </button>
+          </div>
         </div>
+        {!canManage ? (
+          <div className="management-hint">
+            {walletAddress
+              ? result.safe.threshold > 1
+                ? `该 Safe 的签名阈值为 ${result.safe.threshold}，当前页面仅支持单签写入。`
+                : "当前 Privy 钱包不是该荷包的拥有者，仅可查看。"
+              : "连接一个荷包拥有者钱包后可进行管理。"}
+          </div>
+        ) : null}
         <div className="owner-list">
           {result.safe.owners.map((owner, index) => (
             <div className="owner-row" key={owner}>
@@ -401,6 +1031,15 @@ function Results({ result }: { result: InspectionResult }) {
                 style={{ "--avatar-hue": avatarHue(owner) } as React.CSSProperties}
               />
               <AddressLink address={owner} explorer={result.chain.explorerUrl} />
+              <button
+                className="danger-icon-button"
+                type="button"
+                onClick={() => onRemoveOwner(owner)}
+                disabled={!canManage || busy || result.safe.owners.length === 1}
+                aria-label="删除拥有者"
+              >
+                <Trash2 size={16} />
+              </button>
             </div>
           ))}
         </div>
@@ -421,6 +1060,16 @@ function Results({ result }: { result: InspectionResult }) {
                 {result.allowanceModule.enabled ? "限额模块已启用" : "限额模块未启用"}
               </span>
             )}
+            {result.allowanceModule.deployed ? (
+              <button className="secondary-button compact" type="button" onClick={onToggleModule} disabled={!canManage || busy}>
+                {result.allowanceModule.enabled ? "关闭模块" : "开启模块"}
+              </button>
+            ) : null}
+            {result.allowanceModule.deployed && result.allowanceModule.enabled ? (
+              <button className="primary-button compact" type="button" onClick={() => onOpenEditor({ kind: "delegate" })} disabled={!canManage || busy}>
+                <Plus size={15} /> 添加成员
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -454,6 +1103,21 @@ function Results({ result }: { result: InspectionResult }) {
                 index={index}
                 explorer={result.chain.explorerUrl}
                 chainId={result.chain.id}
+                canManage={canManage && result.allowanceModule.enabled}
+                canTransfer={Boolean(
+                  result.allowanceModule.enabled &&
+                  walletAddress &&
+                  delegate.address.toLowerCase() === walletAddress.toLowerCase()
+                )}
+                busy={busy}
+                onEditAllowance={(allowance, mode) => onOpenEditor({
+                  kind: "allowance",
+                  delegate: delegate.address,
+                  mode: allowance ? (mode ?? "amount") : "create",
+                  allowance,
+                })}
+                onTransfer={onDelegateTransfer}
+                onRemove={() => onRemoveDelegate(delegate.address)}
               />
             ))}
           </div>
@@ -469,12 +1133,18 @@ function Results({ result }: { result: InspectionResult }) {
 }
 
 export function Inspector({ initialAddress, initialChain }: InspectorProps) {
+  const wallet = useWalletConnection();
   const [address, setAddress] = useState(initialAddress);
   const [chainId, setChainId] = useState<SupportedChainId>(initialChain);
   const [result, setResult] = useState<InspectionResult | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [recent, setRecent] = useState<RecentSearch[]>([]);
+  const [editor, setEditor] = useState<EditorState>(null);
+  const [transferEditor, setTransferEditor] = useState<TransferState>(null);
+  const [writeBusy, setWriteBusy] = useState(false);
+  const [writeError, setWriteError] = useState("");
+  const [lastTransaction, setLastTransaction] = useState<Hash>();
 
   useEffect(() => {
     let timer: number | undefined;
@@ -565,6 +1235,84 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
     [chainId],
   );
 
+  const canManage = Boolean(
+    result &&
+    wallet.address &&
+    result.safe.threshold === 1 &&
+    result.safe.owners.some((owner) => owner.toLowerCase() === wallet.address?.toLowerCase()),
+  );
+
+  const executeContractAction = useCallback(async (action: ContractAction) => {
+    if (!result) return;
+    const toastId = toast.loading("正在等待钱包确认…", { duration: Infinity });
+    setWriteBusy(true);
+    setWriteError("");
+    setLastTransaction(undefined);
+    try {
+      const connection = await wallet.getConnection(result.chain.id);
+      const contract = new SafeContract({
+        chainId: result.chain.id,
+        safeAddress: result.safe.address,
+        signerAddress: connection.address,
+        provider: connection.provider,
+      });
+      const transactionHash = await action(contract);
+      setLastTransaction(transactionHash);
+      setEditor(null);
+      setTransferEditor(null);
+      toast.success("操作成功，交易已在链上确认。", {
+        id: toastId,
+        duration: 5_000,
+        description: transactionHash ? (
+          <a
+            className="toast-transaction-link mono"
+            href={`${result.chain.explorerUrl}/tx/${transactionHash}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {shortAddress(transactionHash, 10, 8)}
+            <ArrowUpRight size={13} />
+          </a>
+        ) : undefined,
+      });
+      await runInspection(result.safe.address, result.chain.id);
+    } catch (actionError) {
+      const friendlyError = friendlyContractError(actionError);
+      setWriteError(friendlyError);
+      toast.error(friendlyError, { id: toastId, duration: 5_000 });
+    } finally {
+      setWriteBusy(false);
+    }
+  }, [result, runInspection, wallet]);
+
+  function removeOwner(owner: Address) {
+    if (!window.confirm(`确定删除拥有者 ${owner} 吗？`)) return;
+    void executeContractAction((contract) => contract.removeOwner(owner));
+  }
+
+  function toggleModule() {
+    if (!result) return;
+    const enabled = result.allowanceModule.enabled;
+    if (enabled && !window.confirm("关闭限额模块后，成员将暂时无法使用额度。确定继续吗？")) return;
+    void executeContractAction((contract) => enabled
+      ? contract.disableAllowanceModule()
+      : contract.enableAllowanceModule());
+  }
+
+  function removeDelegate(delegate: Address) {
+    if (!window.confirm(`确定删除限额成员 ${delegate} 及其全部额度吗？`)) return;
+    void executeContractAction((contract) => contract.removeDelegate(delegate));
+  }
+
+  function submitEditorAddress(nextAddress: Address) {
+    if (!editor) return;
+    if (editor.kind === "owner") {
+      void executeContractAction((contract) => contract.addOwner(nextAddress));
+    } else if (editor.kind === "delegate") {
+      void executeContractAction((contract) => contract.addDelegate(nextAddress));
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void runInspection();
@@ -582,6 +1330,7 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
             <span className="brand-symbol"><span /></span>
             <span>Pouch Inspector</span>
           </Link>
+          <WalletButton />
         </div>
       </nav>
 
@@ -688,7 +1437,36 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
         </section>
 
         {loading && <LoadingState />}
-        {!loading && result && <Results result={result} />}
+        {!loading && result ? (
+          <>
+            {writeError ? (
+              <div className="write-notice error" role="alert">
+                <TriangleAlert size={16} />
+                <span>{writeError}</span>
+              </div>
+            ) : null}
+            {lastTransaction ? (
+              <a className="write-notice success" href={`${result.chain.explorerUrl}/tx/${lastTransaction}`} target="_blank" rel="noreferrer">
+                <CheckCircle2 size={16} />交易已确认：{shortAddress(lastTransaction, 10, 8)}<ArrowUpRight size={14} />
+              </a>
+            ) : null}
+            <Results
+              result={result}
+              canManage={canManage}
+              busy={writeBusy}
+              walletAddress={wallet.address}
+              onOpenEditor={setEditor}
+              onRemoveOwner={removeOwner}
+              onToggleModule={toggleModule}
+              onRemoveDelegate={removeDelegate}
+              onOwnerTransfer={() => setTransferEditor({
+                kind: "owner",
+                balances: result.safe.tokenBalances,
+              })}
+              onDelegateTransfer={(allowance) => setTransferEditor({ kind: "delegate", allowance })}
+            />
+          </>
+        ) : null}
 
         {!loading && !result && !error && (
           <section className="empty-preview">
@@ -706,6 +1484,37 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
       <footer>
         <span>Pouch Inspector</span>
       </footer>
+
+      {editor && result ? (
+        <ManagementDialog
+          key={`${editor.kind}-${editor.kind === "allowance" ? `${editor.delegate}-${editor.mode}-${editor.allowance?.tokenAddress ?? "new"}` : "new"}`}
+          editor={editor}
+          chainId={result.chain.id}
+          busy={writeBusy}
+          onClose={() => setEditor(null)}
+          onSubmitAddress={submitEditorAddress}
+          onSubmitAllowance={(options) => void executeContractAction((contract) => {
+            if (options.mode === "amount") return contract.updateAllowanceAmount(options);
+            if (options.mode === "reset") return contract.updateAllowanceReset(options);
+            return contract.setAllowance(options);
+          })}
+        />
+      ) : null}
+      {transferEditor && result ? (
+        <TransferDialog
+          key={`${transferEditor.kind}-${transferEditor.kind === "delegate" ? transferEditor.allowance.tokenAddress : result.safe.address}`}
+          transfer={transferEditor}
+          chainId={result.chain.id}
+          busy={writeBusy}
+          onClose={() => setTransferEditor(null)}
+          onSubmit={(submission) => void executeContractAction((contract) => {
+            const { kind, ...options } = submission;
+            return kind === "owner"
+              ? contract.transferTokenAsOwner(options)
+              : contract.transferTokenAsDelegate(options);
+          })}
+        />
+      ) : null}
     </main>
   );
 }

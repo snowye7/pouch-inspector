@@ -3,17 +3,20 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --port 3000",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@privy-io/react-auth": "^3.35.1",
+    "@radix-ui/react-tooltip": "^1.2.13",
     "lucide-react": "^1.25.0",
     "next": "16.2.10",
     "react": "19.2.7",
     "react-dom": "19.2.7",
+    "sonner": "^2.0.7",
     "viem": "^2.55.4"
   },
   "devDependencies": {
