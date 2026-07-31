@@ -100,6 +100,10 @@ interface TransferSubmission {
 
 const RECENT_SEARCHES_KEY = "pouch-inspector-recent";
 const TEST_SAFE_ADDRESS = "0x1c1a4c98e4cccd59234fbbe1348e3f93947e240b";
+const COMPACT_AMOUNT_FORMATTER = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 2,
+});
 
 function shortAddress(address: string, start = 8, end = 6) {
   return `${address.slice(0, start)}…${address.slice(-end)}`;
@@ -116,6 +120,10 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
+function formatTimestamp(value: string) {
+  return Math.floor(new Date(value).getTime() / 1_000);
+}
+
 function formatPeriod(minutes: number) {
   if (minutes === 0) return "永不自动重置";
   if (minutes % 43_200 === 0) return `${minutes / 43_200} 个月`;
@@ -123,6 +131,30 @@ function formatPeriod(minutes: number) {
   if (minutes % 1_440 === 0) return `${minutes / 1_440} 天`;
   if (minutes % 60 === 0) return `${minutes / 60} 小时`;
   return `${minutes} 分钟`;
+}
+
+function compactDisplayAmount(value: string) {
+  const numericValue = Number(value.replaceAll(",", ""));
+
+  if (!Number.isFinite(numericValue) || Math.abs(numericValue) < 1_000_000) {
+    return value;
+  }
+
+  if (Math.abs(numericValue) >= 1_000_000_000_000_000) {
+    return numericValue.toExponential(2);
+  }
+
+  return COMPACT_AMOUNT_FORMATTER.format(numericValue);
+}
+
+function AmountValue({ value }: { value: string }) {
+  const displayValue = compactDisplayAmount(value);
+
+  return (
+    <strong className="amount-value" title={value} aria-label={value}>
+      {displayValue}
+    </strong>
+  );
 }
 
 function allowancePercentage(allowance: TokenAllowance) {
@@ -764,23 +796,23 @@ function AllowanceRow({
           </div>
         </details>
       </td>
-      <td className="numeric-cell"><strong>{allowance.formattedSafeBalance}</strong></td>
+      <td className="numeric-cell"><AmountValue value={allowance.formattedSafeBalance} /></td>
       <td className="numeric-cell">
         <div className="editable-value">
-          <strong>{allowance.status === "unlimited" ? "不限" : allowance.formattedAmount}</strong>
+          <AmountValue value={allowance.status === "unlimited" ? "不限" : allowance.formattedAmount} />
           <button type="button" onClick={onEditAmount} disabled={!canManage} aria-label="修改限额">
             <Pencil size={13} />
           </button>
         </div>
       </td>
       <td className="numeric-cell usage-cell">
-        <strong>{allowance.formattedSpent}</strong>
+        <AmountValue value={allowance.formattedSpent} />
         <div className="usage-track" aria-label={`已使用 ${percentage.toFixed(2)}%`}>
           <span style={{ width: `${percentage}%` }} />
         </div>
       </td>
       <td className="numeric-cell">
-        <strong>{allowance.status === "unlimited" ? "不限" : allowance.formattedRemaining}</strong>
+        <AmountValue value={allowance.status === "unlimited" ? "不限" : allowance.formattedRemaining} />
       </td>
       <td className="reset-cell">
         <div className="editable-value reset-value">
@@ -789,7 +821,14 @@ function AllowanceRow({
             <Pencil size={13} />
           </button>
         </div>
-        <span>{allowance.nextResetAt ? `${formatDate(allowance.nextResetAt)} 重置` : "无下次重置"}</span>
+        {allowance.nextResetAt ? (
+          <>
+            <span>{formatDate(allowance.nextResetAt)} 重置</span>
+            <span className="reset-timestamp">时间戳：{formatTimestamp(allowance.nextResetAt)}</span>
+          </>
+        ) : (
+          <span>无下次重置</span>
+        )}
       </td>
       {canTransfer ? (
         <td className="transfer-cell">

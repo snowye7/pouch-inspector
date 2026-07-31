@@ -1471,15 +1471,26 @@ a {
 .token-contract .icon-button { width: 24px; height: 24px; }
 
 .numeric-cell {
+  min-width: 0;
   text-align: right;
 }
 
-.numeric-cell strong {
+.numeric-cell .amount-value {
+  max-width: 100%;
+  overflow: hidden;
+  display: block;
   color: #202020;
   font-family: var(--font-geist-mono), monospace;
   font-size: 18px;
   font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.editable-value .amount-value {
+  min-width: 0;
+  flex: 1;
 }
 
 .usage-cell .usage-track {
@@ -1518,6 +1529,11 @@ a {
   color: #777;
   font-size: 12px;
   line-height: 1.45;
+}
+
+.reset-cell .reset-timestamp {
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
 }
 
 .table-raw-details {
