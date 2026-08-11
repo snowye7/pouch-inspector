@@ -8,8 +8,10 @@ import {
 
 export type SupportedChainId = 1029 | 199;
 
-const DEFAULT_ALLOWANCE_MODULE =
-  "0xc9aa877ff092e332e8D939014552a8E4741730a8";
+const DEFAULT_ALLOWANCE_MODULES = {
+  1029: "0xc9aa877ff092e332e8D939014552a8E4741730a8",
+  199: "0xBCD21535627757363257A3fcbac8a28C5656c201",
+} as const satisfies Record<SupportedChainId, Address>;
 
 function rpcUrls(value: string | undefined, defaults: string[]) {
   const configured = value
@@ -56,7 +58,8 @@ const configs = {
     shortName: "测试链",
     accent: "violet",
     allowanceModuleAddress: getAddress(
-      process.env.SPENDING_LIMIT_MODULE_ADDRESS_1029 ?? DEFAULT_ALLOWANCE_MODULE,
+      process.env.SPENDING_LIMIT_MODULE_ADDRESS_1029 ??
+        DEFAULT_ALLOWANCE_MODULES[1029],
     ),
   },
   199: {
@@ -64,7 +67,8 @@ const configs = {
     shortName: "主链",
     accent: "blue",
     allowanceModuleAddress: getAddress(
-      process.env.SPENDING_LIMIT_MODULE_ADDRESS_199 ?? DEFAULT_ALLOWANCE_MODULE,
+      process.env.SPENDING_LIMIT_MODULE_ADDRESS_199 ??
+        DEFAULT_ALLOWANCE_MODULES[199],
     ),
   },
 } satisfies Record<
