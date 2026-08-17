@@ -41,7 +41,6 @@ import type {
 
 interface InspectorProps {
   initialAddress: string;
-  initialChain: SupportedChainId;
 }
 
 interface RecentSearch {
@@ -99,7 +98,7 @@ interface TransferSubmission {
 }
 
 const RECENT_SEARCHES_KEY = "pouch-inspector-recent";
-const TEST_SAFE_ADDRESS = "0x1c1a4c98e4cccd59234fbbe1348e3f93947e240b";
+const BTTC_CHAIN_ID: SupportedChainId = 199;
 const COMPACT_AMOUNT_FORMATTER = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 2,
@@ -979,7 +978,7 @@ function Results({
         <div className="overview-topline">
           <div className="network-badge">
             <span className={`network-dot chain-${result.chain.id}`} />
-            {result.chain.id === 1029 ? "BTTC 测试链" : "BTTC 主链"}
+            BTTC 主链
             <span className="chain-id">{result.chain.id}</span>
           </div>
           <div className="freshness">
@@ -1171,10 +1170,9 @@ function Results({
   );
 }
 
-export function Inspector({ initialAddress, initialChain }: InspectorProps) {
+export function Inspector({ initialAddress }: InspectorProps) {
   const wallet = useWalletConnection();
   const [address, setAddress] = useState(initialAddress);
-  const [chainId, setChainId] = useState<SupportedChainId>(initialChain);
   const [result, setResult] = useState<InspectionResult | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -1191,7 +1189,10 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
       const stored = window.localStorage.getItem(RECENT_SEARCHES_KEY);
       if (stored) {
         const searches = JSON.parse(stored) as RecentSearch[];
-        timer = window.setTimeout(() => setRecent(searches), 0);
+        const mainnetSearches = searches.filter(
+          (search) => search.chainId === BTTC_CHAIN_ID,
+        );
+        timer = window.setTimeout(() => setRecent(mainnetSearches), 0);
       }
     } catch {
       // Local storage is optional; inspection works without it.
@@ -1215,7 +1216,7 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
   }, []);
 
   const runInspection = useCallback(
-    async (nextAddress = address, nextChain = chainId) => {
+    async (nextAddress = address) => {
       const normalizedAddress = nextAddress.trim();
       if (!normalizedAddress) {
         setError("请输入荷包地址后再查询。");
@@ -1223,14 +1224,13 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
       }
 
       setAddress(normalizedAddress);
-      setChainId(nextChain);
       setLoading(true);
       setError("");
       setResult(null);
 
       const query = new URLSearchParams({
         address: normalizedAddress,
-        chainId: String(nextChain),
+        chainId: String(BTTC_CHAIN_ID),
       });
 
       try {
@@ -1243,11 +1243,14 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
         }
 
         setResult(payload);
-        saveRecent({ address: payload.safe.address, chainId: nextChain });
+        saveRecent({
+          address: payload.safe.address,
+          chainId: BTTC_CHAIN_ID,
+        });
         window.history.replaceState(
           null,
           "",
-          `/?address=${payload.safe.address}&chain=${nextChain}`,
+          `/?address=${payload.safe.address}`,
         );
         window.setTimeout(() => {
           document.getElementById("results")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1258,21 +1261,16 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
         setLoading(false);
       }
     },
-    [address, chainId, saveRecent],
+    [address, saveRecent],
   );
 
   useEffect(() => {
     if (initialAddress) {
-      queueMicrotask(() => void runInspection(initialAddress, initialChain));
+      queueMicrotask(() => void runInspection(initialAddress));
     }
     // Only inspect the URL-provided address on the first render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const inputHint = useMemo(
-    () => (chainId === 1029 ? "1029 测试链" : "199 主链"),
-    [chainId],
-  );
 
   const canManage = Boolean(
     result &&
@@ -1314,7 +1312,7 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
           </a>
         ) : undefined,
       });
-      await runInspection(result.safe.address, result.chain.id);
+      await runInspection(result.safe.address);
     } catch (actionError) {
       const friendlyError = friendlyContractError(actionError);
       setWriteError(friendlyError);
@@ -1358,7 +1356,7 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
   }
 
   function selectRecent(item: RecentSearch) {
-    void runInspection(item.address, item.chainId);
+    void runInspection(item.address);
   }
 
   return (
@@ -1378,40 +1376,23 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
           <div className="query-header">
             <div>
               <span className="step-number">01</span>
-              <h2>选择网络</h2>
+              <h2>网络</h2>
             </div>
           </div>
 
-          <div className="chain-picker" role="radiogroup" aria-label="选择网络">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={chainId === 1029}
-              className={chainId === 1029 ? "active" : ""}
-              onClick={() => setChainId(1029)}
-            >
-              <span className="chain-icon testnet">测</span>
-              <span><strong>测试链</strong><small>BTTC · 1029</small></span>
-              <span className="radio-mark">{chainId === 1029 && <Check size={13} />}</span>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={chainId === 199}
-              className={chainId === 199 ? "active" : ""}
-              onClick={() => setChainId(199)}
-            >
+          <div className="chain-summary" aria-label="当前网络：BTTC 199 主链">
+            <div>
               <span className="chain-icon mainnet">主</span>
               <span><strong>主链</strong><small>BTTC · 199</small></span>
-              <span className="radio-mark">{chainId === 199 && <Check size={13} />}</span>
-            </button>
+              <span className="fixed-network">固定网络</span>
+            </div>
           </div>
 
           <form onSubmit={submit} className="search-form">
             <label htmlFor="safe-address">
               <span className="step-number">02</span>
               荷包地址
-              <small>{inputHint}</small>
+              <small>199 主链</small>
             </label>
             <div className="search-control">
               <Search size={19} />
@@ -1463,16 +1444,6 @@ export function Inspector({ initialAddress, initialChain }: InspectorProps) {
             </div>
           )}
 
-          {recent.length === 0 && (
-            <div className="sample-search">
-              <button
-                type="button"
-                onClick={() => selectRecent({ address: TEST_SAFE_ADDRESS, chainId: 1029 })}
-              >
-                使用 1029 链上样本 <ArrowRight size={13} />
-              </button>
-            </div>
-          )}
         </section>
 
         {loading && <LoadingState />}

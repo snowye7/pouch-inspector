@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
 
   if (!isSupportedChainId(chainId)) {
     return NextResponse.json(
-      { error: "仅支持 BTTC 1029 测试链和 199 主链。" },
+      { error: "仅支持 BTTC 199 主链。" },
       { status: 400 },
     );
   }

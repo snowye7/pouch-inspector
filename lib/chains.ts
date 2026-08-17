@@ -6,12 +6,10 @@ import {
   type Address,
 } from "viem";
 
-export type SupportedChainId = 1029 | 199;
+export type SupportedChainId = 199;
 
-const DEFAULT_ALLOWANCE_MODULES = {
-  1029: "0xc9aa877ff092e332e8D939014552a8E4741730a8",
-  199: "0xBCD21535627757363257A3fcbac8a28C5656c201",
-} as const satisfies Record<SupportedChainId, Address>;
+const DEFAULT_ALLOWANCE_MODULE =
+  "0x16BCa101708E13Ba6e34fd6Fdc772eB16E979206";
 
 function rpcUrls(value: string | undefined, defaults: string[]) {
   const configured = value
@@ -22,25 +20,10 @@ function rpcUrls(value: string | undefined, defaults: string[]) {
   return configured?.length ? configured : defaults;
 }
 
-const testnetRpcUrls = rpcUrls(process.env.BTTC_TESTNET_RPC_URLS, [
-  "https://pre-rpc.bt.io/",
-  "https://pre-rpc.bittorrentchain.io/",
-]);
-
 const mainnetRpcUrls = rpcUrls(process.env.BTTC_MAINNET_RPC_URLS, [
   "https://rpc.bt.io/",
   "https://rpc.bittorrentchain.io/",
 ]);
-
-export const bttcTestnet = defineChain({
-  id: 1029,
-  name: "BTTC Testnet",
-  nativeCurrency: { name: "BitTorrent", symbol: "BTT", decimals: 18 },
-  rpcUrls: { default: { http: testnetRpcUrls } },
-  blockExplorers: {
-    default: { name: "BTTCScan Testnet", url: "https://testnet.bttcscan.com" },
-  },
-});
 
 export const bttcMainnet = defineChain({
   id: 199,
@@ -53,28 +36,19 @@ export const bttcMainnet = defineChain({
 });
 
 const configs = {
-  1029: {
-    chain: bttcTestnet,
-    shortName: "测试链",
-    accent: "violet",
-    allowanceModuleAddress: getAddress(
-      process.env.SPENDING_LIMIT_MODULE_ADDRESS_1029 ??
-        DEFAULT_ALLOWANCE_MODULES[1029],
-    ),
-  },
   199: {
     chain: bttcMainnet,
     shortName: "主链",
     accent: "blue",
     allowanceModuleAddress: getAddress(
       process.env.SPENDING_LIMIT_MODULE_ADDRESS_199 ??
-        DEFAULT_ALLOWANCE_MODULES[199],
+        DEFAULT_ALLOWANCE_MODULE,
     ),
   },
 } satisfies Record<
   SupportedChainId,
   {
-    chain: typeof bttcTestnet | typeof bttcMainnet;
+    chain: typeof bttcMainnet;
     shortName: string;
     accent: string;
     allowanceModuleAddress: Address;
@@ -82,7 +56,7 @@ const configs = {
 >;
 
 export function isSupportedChainId(value: number): value is SupportedChainId {
-  return value === 1029 || value === 199;
+  return value === 199;
 }
 
 export function getChainConfig(chainId: SupportedChainId) {

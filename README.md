@@ -2,7 +2,7 @@
 
 一个独立的 Next.js 本地调试项目，用于直接从 BTTC 链上查看 Safe 荷包信息：
 
-- 支持 `1029` 测试链和 `199` 主链切换
+- 固定使用 BTTC `199` 主链
 - 读取 Safe owners、签名阈值、nonce、版本和 BTT 余额
 - 检查当前 Allowance Module 是否已部署、是否被 Safe 启用
 - 分页读取限额成员（delegates）
@@ -23,7 +23,7 @@ bun install
 bun dev
 ```
 
-打开 [http://localhost:3000](http://localhost:3000)。页面内置了一个 1029 链上样本，可直接点击测试完整的 Owner 与 Allowance 数据。
+打开 [http://localhost:3000](http://localhost:3000)，输入 199 链上的 Safe 地址即可查询。
 
 也可以使用 npm：
 
@@ -34,20 +34,14 @@ npm run dev
 
 ## 配置
 
-默认 RPC 和限额模块地址沿用父项目 `cpcash-vue` 的当前配置。需要切换 RPC 或合约时：
-
-```bash
-cp .env.example .env.local
-```
+默认 RPC 和限额模块地址沿用父项目 `cpcash-vue` 的当前 199 链配置。需要切换 RPC 或部署时，可在 `.env.local` 中覆盖对应变量。
 
 支持的环境变量：
 
 | 变量 | 用途 |
 | --- | --- |
-| `BTTC_TESTNET_RPC_URLS` | 1029 RPC，多个地址用逗号分隔 |
 | `BTTC_MAINNET_RPC_URLS` | 199 RPC，多个地址用逗号分隔 |
-| `SPENDING_LIMIT_MODULE_ADDRESS_1029` | 1029 Allowance Module 地址 |
-| `SPENDING_LIMIT_MODULE_ADDRESS_199` | 199 Allowance Module 地址 |
+| `SPENDING_LIMIT_MODULE_ADDRESS_199` | 199 Allowance Module 地址，默认 `0x16BCa101708E13Ba6e34fd6Fdc772eB16E979206` |
 | `NEXT_PUBLIC_PRIVY_APP_ID` | Privy 控制台中的公开 App ID；未配置时保持只读模式 |
 
 RPC 会按顺序自动降级。并发 `eth_call` 使用 JSON-RPC batch，减少公共 RPC 的请求压力。
@@ -57,7 +51,7 @@ RPC 会按顺序自动降级。并发 `eth_call` 使用 JSON-RPC batch，减少�
 页面使用本地 Route Handler：
 
 ```text
-GET /api/inspect?address=0x...&chainId=1029
+GET /api/inspect?address=0x...&chainId=199
 ```
 
 返回 JSON 可直接用于接口调试。所有 bigint 都会序列化为十进制字符串，避免 JavaScript 精度丢失。

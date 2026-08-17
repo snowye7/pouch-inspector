@@ -251,14 +251,14 @@ a {
   font-size: 12px;
 }
 
-.chain-picker {
+.chain-summary {
   padding: 18px 24px 0;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  display: flex;
+  align-items: center;
 }
 
-.chain-picker button {
+.chain-summary > div {
+  width: 100%;
   min-height: 82px;
   padding: 14px 17px;
   display: flex;
@@ -267,18 +267,6 @@ a {
   border: 1px solid var(--border);
   border-radius: 11px;
   background: #fff;
-  cursor: pointer;
-  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
-}
-
-.chain-picker button:hover {
-  border-color: #bbb;
-  transform: translateY(-1px);
-}
-
-.chain-picker button.active {
-  border-color: #1c1c1c;
-  box-shadow: 0 0 0 1px #1c1c1c;
 }
 
 .chain-icon {
@@ -293,47 +281,36 @@ a {
   font-weight: 650;
 }
 
-.chain-icon.testnet {
-  color: #6941c6;
-  background: #f1ebff;
-}
-
 .chain-icon.mainnet {
   color: #175cd3;
   background: #eaf2ff;
 }
 
-.chain-picker button > span:nth-child(2) {
+.chain-summary > div > span:nth-child(2) {
   display: grid;
   gap: 4px;
   text-align: left;
 }
 
-.chain-picker strong {
+.chain-summary strong {
   font-size: 16px;
   font-weight: 590;
 }
 
-.chain-picker small {
+.chain-summary small {
   color: var(--subtle);
   font-family: var(--font-geist-mono), monospace;
   font-size: 13px;
 }
 
-.radio-mark {
-  width: 17px;
-  height: 17px;
+.fixed-network {
   margin-left: auto;
-  display: grid;
-  place-items: center;
-  border: 1px solid #d2d2d2;
-  border-radius: 50%;
-  color: #fff;
-}
-
-.active .radio-mark {
-  border-color: #111;
-  background: #111;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: #175cd3;
+  background: #eaf2ff;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .search-form {
@@ -470,32 +447,6 @@ a {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-.sample-search {
-  margin: -2px 24px 18px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #999;
-  font-size: 12px;
-}
-
-.sample-search button {
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  color: #454545;
-  background: transparent;
-  font-size: 12px;
-  font-weight: 560;
-  cursor: pointer;
-}
-
-.sample-search button:hover {
-  color: #000;
 }
 
 .recent-searches > span {
@@ -641,7 +592,6 @@ a {
   border-radius: 50%;
 }
 
-.network-dot.chain-1029 { background: #805ad5; box-shadow: 0 0 0 3px rgb(128 90 213 / 12%); }
 .network-dot.chain-199 { background: #2f6fed; box-shadow: 0 0 0 3px rgb(47 111 237 / 12%); }
 
 .chain-id {
@@ -1664,14 +1614,13 @@ footer {
   .nav-inner, footer { width: calc(100% - 28px); }
   .page-shell { width: calc(100% - 24px); padding: 36px 0 60px; }
   .query-header, .search-form { padding-left: 16px; padding-right: 16px; }
-  .chain-picker { padding-left: 16px; padding-right: 16px; }
-  .chain-picker button { min-height: 72px; }
+  .chain-summary { padding-left: 16px; padding-right: 16px; }
+  .chain-summary > div { min-height: 72px; }
   .search-control { height: auto; padding: 12px; flex-wrap: wrap; }
   .search-control input { min-height: 32px; }
   .inspect-button { width: 100%; margin-top: 2px; }
   .query-error { margin-left: 16px; margin-right: 16px; }
   .recent-searches { margin-left: 16px; margin-right: 16px; align-items: flex-start; }
-  .sample-search { margin-left: 16px; margin-right: 16px; }
   .overview-topline { padding: 9px 16px; align-items: flex-start; gap: 8px; }
   .freshness { justify-content: flex-end; text-align: right; line-height: 1.5; }
   .safe-heading { padding-left: 16px; padding-right: 16px; }
@@ -1706,7 +1655,6 @@ footer {
 }
 
 @media (max-width: 390px) {
-  .chain-picker { grid-template-columns: 1fr; }
   .owner-index { display: none; }
   .member-identity { gap: 8px; }
 }
