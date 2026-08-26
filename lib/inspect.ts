@@ -7,8 +7,10 @@ import {
 } from "viem";
 import { allowanceModuleAbi, erc20Abi, safeAbi } from "./abis";
 import {
+  DEFAULT_SAFE_ENVIRONMENT,
   getChainConfig,
   getRpcTransport,
+  type SafeEnvironment,
   type SupportedChainId,
 } from "./chains";
 import { getTrackedToken, getTrackedTokens } from "./tokens";
@@ -262,13 +264,14 @@ async function getDelegateDetails(
 export async function inspectSafe(
   rawAddress: string,
   chainId: SupportedChainId,
+  environment: SafeEnvironment = DEFAULT_SAFE_ENVIRONMENT,
 ): Promise<InspectionResult> {
   if (!isAddress(rawAddress, { strict: false })) {
     throw new InspectionError("请输入有效的 EVM 地址。", 400);
   }
 
   const address = getAddress(rawAddress);
-  const config = getChainConfig(chainId);
+  const config = getChainConfig(chainId, environment);
   const client = createPublicClient({
     chain: config.chain,
     transport: getRpcTransport(chainId),
@@ -347,6 +350,8 @@ export async function inspectSafe(
       id: chainId,
       name: config.chain.name,
       shortName: config.shortName,
+      environment: config.environment,
+      environmentLabel: config.environmentLabel,
       explorerUrl: config.chain.blockExplorers.default.url,
       blockNumber: blockNumber.toString(),
       checkedAt: new Date().toISOString(),

@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isSupportedChainId } from "@/lib/chains";
+import {
+  DEFAULT_SAFE_ENVIRONMENT,
+  isSafeEnvironment,
+  isSupportedChainId,
+  type SafeEnvironment,
+} from "@/lib/chains";
 import { inspectSafe, InspectionError } from "@/lib/inspect";
 
 export const runtime = "nodejs";
@@ -8,6 +13,16 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   const address = request.nextUrl.searchParams.get("address")?.trim() ?? "";
   const chainId = Number(request.nextUrl.searchParams.get("chainId"));
+  const environmentParam = request.nextUrl.searchParams.get("environment");
+  if (environmentParam && !isSafeEnvironment(environmentParam)) {
+    return NextResponse.json(
+      { error: "合约环境只能是 test（测试）或 production（正式）。" },
+      { status: 400 },
+    );
+  }
+  const environment: SafeEnvironment = isSafeEnvironment(environmentParam)
+    ? environmentParam
+    : DEFAULT_SAFE_ENVIRONMENT;
 
   if (!address) {
     return NextResponse.json({ error: "请输入荷包地址。" }, { status: 400 });
@@ -21,7 +36,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const result = await inspectSafe(address, chainId);
+    const result = await inspectSafe(address, chainId, environment);
     return NextResponse.json(result, {
       headers: { "Cache-Control": "no-store" },
     });

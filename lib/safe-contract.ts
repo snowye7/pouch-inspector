@@ -13,7 +13,13 @@ import {
   type Hex,
 } from "viem";
 import { allowanceModuleAbi, erc20Abi, safeAbi } from "./abis";
-import { getChainConfig, getRpcTransport, type SupportedChainId } from "./chains";
+import {
+  DEFAULT_SAFE_ENVIRONMENT,
+  getChainConfig,
+  getRpcTransport,
+  type SafeEnvironment,
+  type SupportedChainId,
+} from "./chains";
 
 const SENTINEL_ADDRESS = "0x0000000000000000000000000000000000000001" as Address;
 const MAX_UINT96 = (1n << 96n) - 1n;
@@ -23,6 +29,7 @@ const EXECUTION_FAILURE_TOPIC = toEventSelector("ExecutionFailure(bytes32,uint25
 
 export interface SafeContractOptions {
   chainId: SupportedChainId;
+  environment?: SafeEnvironment;
   safeAddress: Address;
   signerAddress: Address;
   provider: EIP1193Provider;
@@ -71,7 +78,10 @@ export class SafeContract {
   private readonly walletClient;
 
   constructor(options: SafeContractOptions) {
-    const config = getChainConfig(options.chainId);
+    const config = getChainConfig(
+      options.chainId,
+      options.environment ?? DEFAULT_SAFE_ENVIRONMENT,
+    );
     this.safeAddress = getAddress(options.safeAddress);
     this.signerAddress = getAddress(options.signerAddress);
     this.allowanceModuleAddress = config.allowanceModuleAddress;

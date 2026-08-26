@@ -29,7 +29,14 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { formatUnits, getAddress, isAddress, parseUnits, zeroAddress, type Address, type Hash } from "viem";
 import { useWalletConnection } from "@/components/providers";
 import { toast } from "@/components/ui/sonner";
-import type { SupportedChainId } from "@/lib/chains";
+import {
+  DEFAULT_SAFE_ENVIRONMENT,
+  getChainConfig,
+  isSafeEnvironment,
+  SAFE_ENVIRONMENT_OPTIONS,
+  type SafeEnvironment,
+  type SupportedChainId,
+} from "@/lib/chains";
 import { SafeContract } from "@/lib/safe-contract";
 import { getTrackedToken, getTrackedTokens } from "@/lib/tokens";
 import type {
@@ -41,11 +48,13 @@ import type {
 
 interface InspectorProps {
   initialAddress: string;
+  initialEnvironment?: SafeEnvironment;
 }
 
 interface RecentSearch {
   address: string;
   chainId: SupportedChainId;
+  environment: SafeEnvironment;
 }
 
 type EditorState =
@@ -980,6 +989,7 @@ function Results({
             <span className={`network-dot chain-${result.chain.id}`} />
             BTTC 主链
             <span className="chain-id">{result.chain.id}</span>
+            <span className="environment-badge">{result.chain.environmentLabel}</span>
           </div>
           <div className="freshness">
             <CheckCircle2 size={14} />
@@ -1170,9 +1180,12 @@ function Results({
   );
 }
 
-export function Inspector({ initialAddress }: InspectorProps) {
+export function Inspector({ initialAddress, initialEnvironment }: InspectorProps) {
   const wallet = useWalletConnection();
   const [address, setAddress] = useState(initialAddress);
+  const [environment, setEnvironment] = useState<SafeEnvironment>(
+    initialEnvironment ?? DEFAULT_SAFE_ENVIRONMENT,
+  );
   const [result, setResult] = useState<InspectionResult | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -1188,10 +1201,16 @@ export function Inspector({ initialAddress }: InspectorProps) {
     try {
       const stored = window.localStorage.getItem(RECENT_SEARCHES_KEY);
       if (stored) {
-        const searches = JSON.parse(stored) as RecentSearch[];
+        const searches = JSON.parse(stored) as Array<Partial<RecentSearch>>;
         const mainnetSearches = searches.filter(
           (search) => search.chainId === BTTC_CHAIN_ID,
-        );
+        ).map((search) => ({
+          address: search.address ?? "",
+          chainId: BTTC_CHAIN_ID,
+          environment: isSafeEnvironment(search.environment)
+            ? search.environment
+            : DEFAULT_SAFE_ENVIRONMENT,
+        })).filter((search) => search.address);
         timer = window.setTimeout(() => setRecent(mainnetSearches), 0);
       }
     } catch {
@@ -1207,7 +1226,8 @@ export function Inspector({ initialAddress }: InspectorProps) {
         ...current.filter(
           (item) =>
             item.address.toLowerCase() !== entry.address.toLowerCase() ||
-            item.chainId !== entry.chainId,
+            item.chainId !== entry.chainId ||
+            item.environment !== entry.environment,
         ),
       ].slice(0, 4);
       window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
@@ -1216,7 +1236,10 @@ export function Inspector({ initialAddress }: InspectorProps) {
   }, []);
 
   const runInspection = useCallback(
-    async (nextAddress = address) => {
+    async (
+      nextAddress = address,
+      nextEnvironment: SafeEnvironment = environment,
+    ) => {
       const normalizedAddress = nextAddress.trim();
       if (!normalizedAddress) {
         setError("请输入荷包地址后再查询。");
@@ -1231,6 +1254,7 @@ export function Inspector({ initialAddress }: InspectorProps) {
       const query = new URLSearchParams({
         address: normalizedAddress,
         chainId: String(BTTC_CHAIN_ID),
+        environment: nextEnvironment,
       });
 
       try {
@@ -1243,14 +1267,16 @@ export function Inspector({ initialAddress }: InspectorProps) {
         }
 
         setResult(payload);
+        setEnvironment(payload.chain.environment);
         saveRecent({
           address: payload.safe.address,
           chainId: BTTC_CHAIN_ID,
+          environment: payload.chain.environment,
         });
         window.history.replaceState(
           null,
           "",
-          `/?address=${payload.safe.address}`,
+          `/?address=${payload.safe.address}&environment=${payload.chain.environment}`,
         );
         window.setTimeout(() => {
           document.getElementById("results")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1261,12 +1287,15 @@ export function Inspector({ initialAddress }: InspectorProps) {
         setLoading(false);
       }
     },
-    [address, saveRecent],
+    [address, environment, saveRecent],
   );
 
   useEffect(() => {
     if (initialAddress) {
-      queueMicrotask(() => void runInspection(initialAddress));
+      queueMicrotask(() => void runInspection(
+        initialAddress,
+        initialEnvironment ?? DEFAULT_SAFE_ENVIRONMENT,
+      ));
     }
     // Only inspect the URL-provided address on the first render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1289,6 +1318,7 @@ export function Inspector({ initialAddress }: InspectorProps) {
       const connection = await wallet.getConnection(result.chain.id);
       const contract = new SafeContract({
         chainId: result.chain.id,
+        environment: result.chain.environment,
         safeAddress: result.safe.address,
         signerAddress: connection.address,
         provider: connection.provider,
@@ -1356,7 +1386,8 @@ export function Inspector({ initialAddress }: InspectorProps) {
   }
 
   function selectRecent(item: RecentSearch) {
-    void runInspection(item.address);
+    setEnvironment(item.environment);
+    void runInspection(item.address, item.environment);
   }
 
   return (
@@ -1385,6 +1416,39 @@ export function Inspector({ initialAddress }: InspectorProps) {
               <span className="chain-icon mainnet">主</span>
               <span><strong>主链</strong><small>BTTC · 199</small></span>
               <span className="fixed-network">固定网络</span>
+            </div>
+          </div>
+
+          <div className="environment-selector" aria-label="选择荷包合约环境">
+            <div className="environment-selector-copy">
+              <span className="step-number">合约</span>
+              <div>
+                <strong>荷包合约</strong>
+                <small>同一 199 主链，选择对应的 Safe 限额合约</small>
+              </div>
+            </div>
+            <div className="environment-options" role="radiogroup" aria-label="荷包合约环境">
+              {SAFE_ENVIRONMENT_OPTIONS.map((option) => {
+                const selected = option.value === environment;
+                const moduleAddress = getChainConfig(BTTC_CHAIN_ID, option.value).allowanceModuleAddress;
+                return (
+                  <button
+                    type="button"
+                    key={option.value}
+                    className={`environment-option${selected ? " selected" : ""}`}
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => {
+                      setEnvironment(option.value);
+                      if (address.trim()) void runInspection(address, option.value);
+                    }}
+                    disabled={loading}
+                  >
+                    <span className="environment-option-title">{option.label}</span>
+                    <span className="environment-option-address mono">{shortAddress(moduleAddress, 6, 4)}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -1432,12 +1496,12 @@ export function Inspector({ initialAddress }: InspectorProps) {
                 {recent.map((item) => (
                   <button
                     type="button"
-                    key={`${item.chainId}-${item.address}`}
+                    key={`${item.chainId}-${item.environment}-${item.address}`}
                     onClick={() => selectRecent(item)}
                   >
                     <i className={`network-dot chain-${item.chainId}`} />
                     <span className="mono">{shortAddress(item.address, 6, 4)}</span>
-                    <small>{item.chainId}</small>
+                    <small>{item.environment === "production" ? "正式" : "测试"}</small>
                   </button>
                 ))}
               </div>

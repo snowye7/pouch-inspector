@@ -1,5 +1,5 @@
 import type { Address } from "viem";
-import type { SupportedChainId } from "./chains";
+import type { SafeEnvironment, SupportedChainId } from "./chains";
 
 export type AllowanceStatus = "available" | "exhausted" | "unlimited";
 
@@ -44,6 +44,8 @@ export interface InspectionResult {
     id: SupportedChainId;
     name: string;
     shortName: string;
+    environment: SafeEnvironment;
+    environmentLabel: string;
     explorerUrl: string;
     blockNumber: string;
     checkedAt: string;
