@@ -1,5 +1,5 @@
 import type { Address } from "viem";
-import type { SafeEnvironment, SupportedChainId } from "./chains";
+import type { ChainFamily, SafeEnvironment, SupportedChainId } from "./chains";
 
 export type AllowanceStatus = "available" | "exhausted" | "unlimited";
 
@@ -42,8 +42,10 @@ export interface SafeTokenBalance {
 export interface InspectionResult {
   chain: {
     id: SupportedChainId;
+    family: ChainFamily;
     name: string;
     shortName: string;
+    nativeCurrency: { name: string; symbol: string; decimals: number };
     environment: SafeEnvironment;
     environmentLabel: string;
     explorerUrl: string;

@@ -41,6 +41,37 @@ const trackedTokens = {
       icon: "/tokens/usdt-e.svg",
     },
   ],
+  688689: [
+    {
+      code: "PHAROS_TESTUSDT_t",
+      name: "USDT_t",
+      symbol: "USDT",
+      fullName: "USDT_t",
+      contract: getAddress("0x456c572505b15dAaaE991403fa01d9C12C4e3711"),
+      precision: 18,
+      icon: "/tokens/usdt-t.svg",
+    },
+    {
+      code: "PHAROS_TESTUSDT_e",
+      name: "USDT_e",
+      symbol: "USDT",
+      fullName: "USDT_e",
+      contract: getAddress("0x31E89a95962c66Ca7918a2EA4B15a7C389453108"),
+      precision: 18,
+      icon: "/tokens/usdt-e.svg",
+    },
+    {
+      code: "PHAROS_TESTUSDT_b",
+      name: "USDT_b",
+      symbol: "USDT",
+      fullName: "USDT_b",
+      contract: getAddress("0x8e43e514280F50fc671f9253E809e7F51B5D1a0E"),
+      precision: 18,
+      icon: "/tokens/usdt-b.svg",
+    },
+  ],
+  // Pharos mainnet token contracts have not been deployed/configured yet.
+  1672: [],
 } satisfies Record<SupportedChainId, TrackedTokenConfig[]>;
 
 export function getTrackedTokens(chainId: SupportedChainId) {

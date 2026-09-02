@@ -82,6 +82,9 @@ export class SafeContract {
       options.chainId,
       options.environment ?? DEFAULT_SAFE_ENVIRONMENT,
     );
+    if (!config.allowanceModuleAddress) {
+      throw new Error("Pharos 正式链荷包合约尚未部署。");
+    }
     this.safeAddress = getAddress(options.safeAddress);
     this.signerAddress = getAddress(options.signerAddress);
     this.allowanceModuleAddress = config.allowanceModuleAddress;

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   DEFAULT_SAFE_ENVIRONMENT,
+  isChainEnvironmentMatch,
   isSafeEnvironment,
   isSupportedChainId,
   type SafeEnvironment,
@@ -30,7 +31,14 @@ export async function GET(request: NextRequest) {
 
   if (!isSupportedChainId(chainId)) {
     return NextResponse.json(
-      { error: "仅支持 BTTC 199 主链。" },
+      { error: "仅支持 BTTC 主网、Pharos Atlantic 测试网和 Pharos 主网。" },
+      { status: 400 },
+    );
+  }
+
+  if (!isChainEnvironmentMatch(chainId, environment)) {
+    return NextResponse.json(
+      { error: "所选网络与荷包合约环境不匹配。" },
       { status: 400 },
     );
   }

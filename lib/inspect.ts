@@ -9,6 +9,7 @@ import { allowanceModuleAbi, erc20Abi, safeAbi } from "./abis";
 import {
   DEFAULT_SAFE_ENVIRONMENT,
   getChainConfig,
+  getChainNativeCurrency,
   getRpcTransport,
   type SafeEnvironment,
   type SupportedChainId,
@@ -133,6 +134,7 @@ async function getTokenAllowance(
 ): Promise<TokenAllowance> {
   const isNative = tokenAddress.toLowerCase() === NATIVE_TOKEN_ADDRESS;
   const trackedToken = getTrackedToken(chainId, tokenAddress);
+  const nativeCurrency = getChainNativeCurrency(chainId);
 
   const allowancePromise = client.readContract({
     address: moduleAddress,
@@ -154,7 +156,7 @@ async function getTokenAllowance(
       );
 
   const namePromise = isNative
-    ? Promise.resolve("BitTorrent")
+    ? Promise.resolve(nativeCurrency.name)
     : trackedToken
       ? Promise.resolve(trackedToken.fullName)
     : withFallback(
@@ -167,7 +169,7 @@ async function getTokenAllowance(
       );
 
   const symbolPromise = isNative
-    ? Promise.resolve("BTT")
+    ? Promise.resolve(nativeCurrency.symbol)
     : trackedToken
       ? Promise.resolve(trackedToken.name)
     : withFallback(
@@ -272,6 +274,10 @@ export async function inspectSafe(
 
   const address = getAddress(rawAddress);
   const config = getChainConfig(chainId, environment);
+  if (!config.allowanceModuleAddress) {
+    throw new InspectionError("Pharos 正式链荷包合约尚未部署。", 503);
+  }
+  const allowanceModuleAddress = config.allowanceModuleAddress;
   const client = createPublicClient({
     chain: config.chain,
     transport: getRpcTransport(chainId),
@@ -280,7 +286,7 @@ export async function inspectSafe(
 
   const [safeCode, moduleCode, blockNumber, balance] = await Promise.all([
     client.getCode({ address }),
-    client.getCode({ address: config.allowanceModuleAddress }),
+    client.getCode({ address: allowanceModuleAddress }),
     client.getBlockNumber(),
     client.getBalance({ address }),
   ]);
@@ -324,18 +330,18 @@ export async function inspectSafe(
           address,
           abi: safeAbi,
           functionName: "isModuleEnabled",
-          args: [config.allowanceModuleAddress],
+          args: [allowanceModuleAddress],
         }),
         false,
       ),
-      getAllDelegates(client, config.allowanceModuleAddress, address),
+      getAllDelegates(client, allowanceModuleAddress, address),
     ]);
     moduleEnabled = enabled;
     delegates = await Promise.all(
       delegateAddresses.map((delegateAddress) =>
         getDelegateDetails(
           client,
-          config.allowanceModuleAddress,
+          allowanceModuleAddress,
           address,
           delegateAddress,
           ownerSet,
@@ -348,8 +354,10 @@ export async function inspectSafe(
   return {
     chain: {
       id: chainId,
+      family: config.family,
       name: config.chain.name,
       shortName: config.shortName,
+      nativeCurrency: config.chain.nativeCurrency,
       environment: config.environment,
       environmentLabel: config.environmentLabel,
       explorerUrl: config.chain.blockExplorers.default.url,
@@ -367,7 +375,7 @@ export async function inspectSafe(
       version,
     },
     allowanceModule: {
-      address: config.allowanceModuleAddress,
+      address: allowanceModuleAddress,
       deployed: moduleDeployed,
       enabled: moduleEnabled,
       delegates,

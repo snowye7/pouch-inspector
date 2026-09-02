@@ -23,7 +23,12 @@ import {
 import { getAddress, type Address } from "viem";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { bttcMainnet, type SupportedChainId } from "@/lib/chains";
+import {
+  bttcMainnet,
+  pharosMainnet,
+  pharosTestnet,
+  type SupportedChainId,
+} from "@/lib/chains";
 
 interface WalletConnection {
   address: Address;
@@ -112,7 +117,7 @@ export function Providers({ children }: { children: ReactNode }) {
           appId={appId}
           config={{
             loginMethods: ["wallet"],
-            supportedChains: [bttcMainnet],
+            supportedChains: [bttcMainnet, pharosTestnet, pharosMainnet],
             defaultChain: bttcMainnet,
             appearance: {
               theme: "light",

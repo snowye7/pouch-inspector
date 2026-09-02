@@ -30,10 +30,17 @@ import { formatUnits, getAddress, isAddress, parseUnits, zeroAddress, type Addre
 import { useWalletConnection } from "@/components/providers";
 import { toast } from "@/components/ui/sonner";
 import {
+  CHAIN_FAMILY_OPTIONS,
+  DEFAULT_CHAIN_ID,
   DEFAULT_SAFE_ENVIRONMENT,
   getChainConfig,
+  getChainFamily,
+  getChainIdForSelection,
+  isChainEnvironmentMatch,
   isSafeEnvironment,
+  isSupportedChainId,
   SAFE_ENVIRONMENT_OPTIONS,
+  type ChainFamily,
   type SafeEnvironment,
   type SupportedChainId,
 } from "@/lib/chains";
@@ -48,6 +55,7 @@ import type {
 
 interface InspectorProps {
   initialAddress: string;
+  initialChainId?: SupportedChainId;
   initialEnvironment?: SafeEnvironment;
 }
 
@@ -107,7 +115,6 @@ interface TransferSubmission {
 }
 
 const RECENT_SEARCHES_KEY = "pouch-inspector-recent";
-const BTTC_CHAIN_ID: SupportedChainId = 199;
 const COMPACT_AMOUNT_FORMATTER = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 2,
@@ -987,7 +994,7 @@ function Results({
         <div className="overview-topline">
           <div className="network-badge">
             <span className={`network-dot chain-${result.chain.id}`} />
-            BTTC 主链
+            {result.chain.name}
             <span className="chain-id">{result.chain.id}</span>
             <span className="environment-badge">{result.chain.environmentLabel}</span>
           </div>
@@ -1032,7 +1039,7 @@ function Results({
           />
           <MetricCard
             icon={<WalletCards size={18} />}
-            label="BTT 余额"
+            label={`${result.chain.nativeCurrency.symbol} 余额`}
             value={result.safe.formattedBalance}
             detail={`序号 ${result.safe.nonce}`}
           />
@@ -1180,9 +1187,16 @@ function Results({
   );
 }
 
-export function Inspector({ initialAddress, initialEnvironment }: InspectorProps) {
+export function Inspector({
+  initialAddress,
+  initialChainId = DEFAULT_CHAIN_ID,
+  initialEnvironment,
+}: InspectorProps) {
   const wallet = useWalletConnection();
   const [address, setAddress] = useState(initialAddress);
+  const [chainFamily, setChainFamily] = useState<ChainFamily>(
+    getChainFamily(initialChainId),
+  );
   const [environment, setEnvironment] = useState<SafeEnvironment>(
     initialEnvironment ?? DEFAULT_SAFE_ENVIRONMENT,
   );
@@ -1202,16 +1216,21 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
       const stored = window.localStorage.getItem(RECENT_SEARCHES_KEY);
       if (stored) {
         const searches = JSON.parse(stored) as Array<Partial<RecentSearch>>;
-        const mainnetSearches = searches.filter(
-          (search) => search.chainId === BTTC_CHAIN_ID,
-        ).map((search) => ({
-          address: search.address ?? "",
-          chainId: BTTC_CHAIN_ID,
-          environment: isSafeEnvironment(search.environment)
+        const validSearches = searches.flatMap((search) => {
+          const chainId = Number(search.chainId);
+          const nextEnvironment = isSafeEnvironment(search.environment)
             ? search.environment
-            : DEFAULT_SAFE_ENVIRONMENT,
-        })).filter((search) => search.address);
-        timer = window.setTimeout(() => setRecent(mainnetSearches), 0);
+            : DEFAULT_SAFE_ENVIRONMENT;
+          if (
+            !search.address ||
+            !isSupportedChainId(chainId) ||
+            !isChainEnvironmentMatch(chainId, nextEnvironment)
+          ) {
+            return [];
+          }
+          return [{ address: search.address, chainId, environment: nextEnvironment }];
+        });
+        timer = window.setTimeout(() => setRecent(validSearches), 0);
       }
     } catch {
       // Local storage is optional; inspection works without it.
@@ -1239,6 +1258,7 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
     async (
       nextAddress = address,
       nextEnvironment: SafeEnvironment = environment,
+      nextChainFamily: ChainFamily = chainFamily,
     ) => {
       const normalizedAddress = nextAddress.trim();
       if (!normalizedAddress) {
@@ -1251,9 +1271,17 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
       setError("");
       setResult(null);
 
+      const nextChainId = getChainIdForSelection(nextChainFamily, nextEnvironment);
+      const nextConfig = getChainConfig(nextChainId, nextEnvironment);
+      if (!nextConfig.allowanceModuleAddress) {
+        setLoading(false);
+        setError("Pharos 正式链荷包合约尚未部署。");
+        return;
+      }
+
       const query = new URLSearchParams({
         address: normalizedAddress,
-        chainId: String(BTTC_CHAIN_ID),
+        chainId: String(nextChainId),
         environment: nextEnvironment,
       });
 
@@ -1267,16 +1295,17 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
         }
 
         setResult(payload);
+        setChainFamily(payload.chain.family);
         setEnvironment(payload.chain.environment);
         saveRecent({
           address: payload.safe.address,
-          chainId: BTTC_CHAIN_ID,
+          chainId: payload.chain.id,
           environment: payload.chain.environment,
         });
         window.history.replaceState(
           null,
           "",
-          `/?address=${payload.safe.address}&environment=${payload.chain.environment}`,
+          `/?address=${payload.safe.address}&chainId=${payload.chain.id}&environment=${payload.chain.environment}`,
         );
         window.setTimeout(() => {
           document.getElementById("results")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1287,7 +1316,7 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
         setLoading(false);
       }
     },
-    [address, environment, saveRecent],
+    [address, chainFamily, environment, saveRecent],
   );
 
   useEffect(() => {
@@ -1295,6 +1324,7 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
       queueMicrotask(() => void runInspection(
         initialAddress,
         initialEnvironment ?? DEFAULT_SAFE_ENVIRONMENT,
+        getChainFamily(initialChainId),
       ));
     }
     // Only inspect the URL-provided address on the first render.
@@ -1342,7 +1372,11 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
           </a>
         ) : undefined,
       });
-      await runInspection(result.safe.address);
+      await runInspection(
+        result.safe.address,
+        result.chain.environment,
+        result.chain.family,
+      );
     } catch (actionError) {
       const friendlyError = friendlyContractError(actionError);
       setWriteError(friendlyError);
@@ -1386,9 +1420,41 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
   }
 
   function selectRecent(item: RecentSearch) {
+    const nextFamily = getChainFamily(item.chainId);
+    setChainFamily(nextFamily);
     setEnvironment(item.environment);
-    void runInspection(item.address, item.environment);
+    void runInspection(item.address, item.environment, nextFamily);
   }
+
+  function selectChain(nextFamily: ChainFamily) {
+    if (nextFamily === chainFamily) return;
+    const nextEnvironment = DEFAULT_SAFE_ENVIRONMENT;
+    setChainFamily(nextFamily);
+    setEnvironment(nextEnvironment);
+    setResult(null);
+    setError("");
+    setEditor(null);
+    setTransferEditor(null);
+    if (address.trim()) void runInspection(address, nextEnvironment, nextFamily);
+  }
+
+  function selectEnvironment(nextEnvironment: SafeEnvironment) {
+    if (nextEnvironment === environment) return;
+    const nextChainId = getChainIdForSelection(chainFamily, nextEnvironment);
+    const nextConfig = getChainConfig(nextChainId, nextEnvironment);
+    setEnvironment(nextEnvironment);
+    setResult(null);
+    setError("");
+    setEditor(null);
+    setTransferEditor(null);
+    if (address.trim() && nextConfig.allowanceModuleAddress) {
+      void runInspection(address, nextEnvironment, chainFamily);
+    }
+  }
+
+  const selectedChainId = getChainIdForSelection(chainFamily, environment);
+  const selectedChainConfig = getChainConfig(selectedChainId, environment);
+  const contractConfigured = Boolean(selectedChainConfig.allowanceModuleAddress);
 
   return (
     <main>
@@ -1411,12 +1477,28 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
             </div>
           </div>
 
-          <div className="chain-summary" aria-label="当前网络：BTTC 199 主链">
-            <div>
-              <span className="chain-icon mainnet">主</span>
-              <span><strong>主链</strong><small>BTTC · 199</small></span>
-              <span className="fixed-network">固定网络</span>
-            </div>
+          <div className="chain-options" role="radiogroup" aria-label="选择区块链">
+            {CHAIN_FAMILY_OPTIONS.map((option) => {
+              const selected = option.value === chainFamily;
+              return (
+                <button
+                  type="button"
+                  key={option.value}
+                  className={`chain-option ${option.value}${selected ? " selected" : ""}`}
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => selectChain(option.value)}
+                  disabled={loading}
+                >
+                  <span className="chain-icon">{option.icon}</span>
+                  <span className="chain-option-copy">
+                    <strong>{option.label}</strong>
+                    <small>{option.description}</small>
+                  </span>
+                  {selected ? <Check size={17} /> : null}
+                </button>
+              );
+            })}
           </div>
 
           <div className="environment-selector" aria-label="选择荷包合约环境">
@@ -1424,39 +1506,51 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
               <span className="step-number">合约</span>
               <div>
                 <strong>荷包合约</strong>
-                <small>同一 199 主链，选择对应的 Safe 限额合约</small>
+                <small>
+                  {chainFamily === "bttc"
+                    ? "BTTC 主网上的 Safe 限额合约"
+                    : "测试合约使用 Atlantic；正式合约使用 Pharos 主网"}
+                </small>
               </div>
             </div>
             <div className="environment-options" role="radiogroup" aria-label="荷包合约环境">
               {SAFE_ENVIRONMENT_OPTIONS.map((option) => {
                 const selected = option.value === environment;
-                const moduleAddress = getChainConfig(BTTC_CHAIN_ID, option.value).allowanceModuleAddress;
+                const optionChainId = getChainIdForSelection(chainFamily, option.value);
+                const optionConfig = getChainConfig(optionChainId, option.value);
+                const moduleAddress = optionConfig.allowanceModuleAddress;
                 return (
                   <button
                     type="button"
                     key={option.value}
-                    className={`environment-option${selected ? " selected" : ""}`}
+                    className={`environment-option${selected ? " selected" : ""}${moduleAddress ? "" : " unavailable"}`}
                     role="radio"
                     aria-checked={selected}
-                    onClick={() => {
-                      setEnvironment(option.value);
-                      if (address.trim()) void runInspection(address, option.value);
-                    }}
+                    onClick={() => selectEnvironment(option.value)}
                     disabled={loading}
                   >
                     <span className="environment-option-title">{option.label}</span>
-                    <span className="environment-option-address mono">{shortAddress(moduleAddress, 6, 4)}</span>
+                    <span className="environment-option-address mono">
+                      {moduleAddress ? shortAddress(moduleAddress, 6, 4) : "待部署"}
+                    </span>
                   </button>
                 );
               })}
             </div>
           </div>
 
+          {!contractConfigured ? (
+            <div className="contract-pending" role="status">
+              <TriangleAlert size={15} />
+              Pharos 正式链荷包合约尚未部署，地址位置已预留。
+            </div>
+          ) : null}
+
           <form onSubmit={submit} className="search-form">
             <label htmlFor="safe-address">
               <span className="step-number">02</span>
               荷包地址
-              <small>199 主链</small>
+              <small>{selectedChainConfig.chain.name} · {selectedChainId}</small>
             </label>
             <div className="search-control">
               <Search size={19} />
@@ -1474,7 +1568,7 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
                   <XCircle size={17} />
                 </button>
               )}
-              <button className="inspect-button" type="submit" disabled={loading}>
+              <button className="inspect-button" type="submit" disabled={loading || !contractConfigured}>
                 {loading ? <LoaderCircle className="spin" size={17} /> : <ArrowRight size={17} />}
                 {loading ? "读取中" : "开始查询"}
               </button>
@@ -1501,7 +1595,11 @@ export function Inspector({ initialAddress, initialEnvironment }: InspectorProps
                   >
                     <i className={`network-dot chain-${item.chainId}`} />
                     <span className="mono">{shortAddress(item.address, 6, 4)}</span>
-                    <small>{item.environment === "production" ? "正式" : "测试"}</small>
+                    <small>
+                      {getChainFamily(item.chainId) === "bttc" ? "BTTC" : "Pharos"}
+                      {" · "}
+                      {item.environment === "production" ? "正式" : "测试"}
+                    </small>
                   </button>
                 ))}
               </div>
