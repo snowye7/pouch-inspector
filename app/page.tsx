@@ -1,32 +1,25 @@
-import { Inspector } from "@/components/inspector";
-import {
-  DEFAULT_CHAIN_ID,
-  DEFAULT_SAFE_ENVIRONMENT,
-  isChainEnvironmentMatch,
-  isSafeEnvironment,
-  isSupportedChainId,
-} from "@/lib/chains";
+import { redirect } from "next/navigation";
 
-interface PageProps {
-  searchParams: Promise<{ address?: string; chainId?: string; environment?: string }>;
+interface HomeProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
-export default async function Home({ searchParams }: PageProps) {
+export default async function Home({ searchParams }: HomeProps) {
   const params = await searchParams;
-  const parsedChainId = Number(params.chainId);
-  const environment = isSafeEnvironment(params.environment)
-    ? params.environment
-    : DEFAULT_SAFE_ENVIRONMENT;
-  const chainId = isSupportedChainId(parsedChainId) &&
-    isChainEnvironmentMatch(parsedChainId, environment)
-    ? parsedChainId
-    : DEFAULT_CHAIN_ID;
+  const pouchQuery = new URLSearchParams();
+
+  // Preserve links to the inspector from before it moved to /pouch.
+  for (const key of ["address", "chainId", "environment"]) {
+    const value = params[key];
+    if (typeof value === "string" && value) pouchQuery.set(key, value);
+  }
+
+  if (pouchQuery.size > 0) redirect(`/pouch?${pouchQuery}`);
 
   return (
-    <Inspector
-      initialAddress={params.address?.trim() ?? ""}
-      initialChainId={chainId}
-      initialEnvironment={environment}
-    />
+    <section className="home-intro" aria-labelledby="home-title">
+      <h1 id="home-title">钱包合约功能调试</h1>
+      <p>这里用于调试钱包合约功能。</p>
+    </section>
   );
 }

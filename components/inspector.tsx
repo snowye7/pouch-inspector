@@ -10,7 +10,6 @@ import {
   Gauge,
   KeyRound,
   LoaderCircle,
-  LogOut,
   Pencil,
   Plus,
   Search,
@@ -19,12 +18,10 @@ import {
   Trash2,
   TriangleAlert,
   Users,
-  Wallet,
   WalletCards,
   XCircle,
 } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { formatUnits, getAddress, isAddress, parseUnits, zeroAddress, type Address, type Hash } from "viem";
 import { useWalletConnection } from "@/components/providers";
@@ -44,6 +41,7 @@ import {
   type SafeEnvironment,
   type SupportedChainId,
 } from "@/lib/chains";
+import { shortAddress } from "@/lib/format-address";
 import { SafeContract } from "@/lib/safe-contract";
 import { getTrackedToken, getTrackedTokens } from "@/lib/tokens";
 import type {
@@ -119,10 +117,6 @@ const COMPACT_AMOUNT_FORMATTER = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 2,
 });
-
-function shortAddress(address: string, start = 8, end = 6) {
-  return `${address.slice(0, start)}…${address.slice(-end)}`;
-}
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("zh-CN", {
@@ -275,35 +269,6 @@ function LoadingState() {
         <span />
       </div>
     </section>
-  );
-}
-
-function WalletButton() {
-  const wallet = useWalletConnection();
-
-  if (!wallet.configured) {
-    return (
-      <span className="wallet-config-warning" title="缺少 NEXT_PUBLIC_PRIVY_APP_ID">
-        钱包未配置
-      </span>
-    );
-  }
-
-  if (!wallet.ready) {
-    return <button className="wallet-button" type="button" disabled><LoaderCircle className="spin" size={15} />初始化</button>;
-  }
-
-  return wallet.authenticated && wallet.address ? (
-    <div className="wallet-session">
-      <span className="mono">{shortAddress(wallet.address, 6, 4)}</span>
-      <button type="button" onClick={() => void wallet.logout()} aria-label="退出">
-        <LogOut size={15} />
-      </button>
-    </div>
-  ) : (
-    <button className="wallet-button" type="button" onClick={wallet.login}>
-      <Wallet size={16} /> 钱包登录
-    </button>
   );
 }
 
@@ -1305,7 +1270,7 @@ export function Inspector({
         window.history.replaceState(
           null,
           "",
-          `/?address=${payload.safe.address}&chainId=${payload.chain.id}&environment=${payload.chain.environment}`,
+          `/pouch?address=${payload.safe.address}&chainId=${payload.chain.id}&environment=${payload.chain.environment}`,
         );
         window.setTimeout(() => {
           document.getElementById("results")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1457,18 +1422,8 @@ export function Inspector({
   const contractConfigured = Boolean(selectedChainConfig.allowanceModuleAddress);
 
   return (
-    <main>
-      <nav className="topbar">
-        <div className="nav-inner">
-          <Link className="brand" href="/" aria-label="Pouch Inspector 首页">
-            <span className="brand-symbol"><span /></span>
-            <span>Pouch Inspector</span>
-          </Link>
-          <WalletButton />
-        </div>
-      </nav>
-
-      <div className="page-shell">
+    <>
+      <div>
         <section className="query-card">
           <div className="query-header">
             <div>
@@ -1653,10 +1608,6 @@ export function Inspector({
         )}
       </div>
 
-      <footer>
-        <span>Pouch Inspector</span>
-      </footer>
-
       {editor && result ? (
         <ManagementDialog
           key={`${editor.kind}-${editor.kind === "allowance" ? `${editor.delegate}-${editor.mode}-${editor.allowance?.tokenAddress ?? "new"}` : "new"}`}
@@ -1687,6 +1638,6 @@ export function Inspector({
           })}
         />
       ) : null}
-    </main>
+    </>
   );
 }
