@@ -204,9 +204,86 @@ a {
 }
 
 .page-shell {
-  width: min(1040px, calc(100% - 48px));
+  width: min(1160px, calc(100% - 48px));
   margin: 0 auto;
-  padding: 58px 0 80px;
+  padding: 32px 0 80px;
+  display: grid;
+  grid-template-columns: 156px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+
+.module-navigation {
+  position: sticky;
+  top: 96px;
+}
+
+.module-navigation ul {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+}
+
+.module-link {
+  min-height: 42px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.module-link:hover { background: var(--soft); }
+
+.module-link[aria-current="page"] {
+  color: var(--foreground);
+  background: #ededed;
+  font-weight: 600;
+}
+
+.home-intro {
+  padding: clamp(24px, 5vw, 56px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.home-intro h1 {
+  margin: 0;
+  font-size: clamp(26px, 4vw, 40px);
+  line-height: 1.2;
+}
+
+.home-intro p {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+.feature-tabs {
+  margin-bottom: 18px;
+  display: flex;
+  gap: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.feature-tab {
+  min-height: 42px;
+  margin-bottom: -1px;
+  padding: 0 6px;
+  border: 0;
+  border-bottom: 2px solid var(--foreground);
+  background: transparent;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .query-card,
@@ -1680,7 +1757,9 @@ footer {
 }
 
 @media (max-width: 820px) {
-  .page-shell { width: min(680px, calc(100% - 32px)); padding-top: 48px; }
+  .page-shell { width: min(680px, calc(100% - 32px)); grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .module-navigation { position: static; }
+  .module-navigation ul { flex-direction: row; flex-wrap: wrap; }
   .metrics-grid { grid-template-columns: repeat(2, 1fr); }
   .metric-card:nth-child(2) { border-right: 0; }
   .metric-card:nth-child(-n + 2) { border-bottom: 1px solid var(--border); }
@@ -1689,7 +1768,7 @@ footer {
 @media (max-width: 600px) {
   body { background: var(--background); }
   .nav-inner, footer { width: calc(100% - 28px); }
-  .page-shell { width: calc(100% - 24px); padding: 36px 0 60px; }
+  .page-shell { width: calc(100% - 24px); padding: 18px 0 60px; }
   .query-header, .search-form { padding-left: 16px; padding-right: 16px; }
   .chain-options { padding-left: 16px; padding-right: 16px; grid-template-columns: 1fr; }
   .chain-option { min-height: 72px; }

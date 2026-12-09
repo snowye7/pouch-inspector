@@ -24,7 +24,7 @@ bun install
 bun dev
 ```
 
-打开 [http://localhost:3000](http://localhost:3000)，依次选择链和荷包合约，再输入对应网络上的 Safe 地址即可查询。Pharos 正式链荷包合约尚未部署，页面中会显示为“待部署”。
+打开 [http://localhost:3000](http://localhost:3000)，从左侧导航进入「小荷包」，依次选择链和荷包合约，再输入对应网络上的 Safe 地址即可查询。Pharos 正式链荷包合约尚未部署，页面中会显示为“待部署”。
 
 也可以使用 npm：
 
