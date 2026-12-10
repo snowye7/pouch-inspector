@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPublicClient, type Hash } from "viem";
 import { useWalletConnection } from "@/components/providers";
+import { FormSelect } from "@/components/ui/form-select";
 import {
   bttcMainnet,
   getRpcTransport,
@@ -26,10 +27,22 @@ import {
   settlementErrorMessage,
   settlementOperations,
 } from "@/lib/settlement";
-import styles from "./settlement-inspector.module.css";
 
 const networks = [bttcMainnet, pharosTestnet, pharosMainnet];
 const operationGroups = ["合约查询", "用户与金库", "合约管理与升级", "ERC-20 授权与余额"];
+const networkOptions = networks.map(({ id, name }) => ({ value: String(id), label: `${name}（${id}）` }));
+const operationOptions = operationGroups.map((group) => ({
+  label: group,
+  options: settlementOperations
+    .filter((operation) => operation.group === group)
+    .map(({ id, method }) => ({ value: id, label: method.name })),
+}));
+const businessChainOptions = settlementChainOptions.map(({ id, name }) => ({ value: String(id), label: name }));
+const booleanOptions = [
+  { value: "", label: "请选择" },
+  { value: "true", label: "true" },
+  { value: "false", label: "false" },
+];
 const storageKey = "pouch-inspector.settlement.draft.v1";
 const descriptions: Record<string, string> = {
   send: "填写报价的完整参数，并先授权支付代币。targetToken 和 receiver 接受 TRON 地址。",
@@ -98,23 +111,35 @@ function formatLocalExpiry(value: string) {
   return Number.isNaN(expiry.getTime()) ? "" : expiry.toLocaleString("zh-CN", { hour12: false });
 }
 
-function ParameterField({ field, value, change }: {
+function ParameterField({ field, value, change, disabled }: {
   field: Field;
   value: string;
   change: (value: string) => void;
+  disabled: boolean;
 }) {
   if (field.chainLabel) {
     const chain = getSettlementChainOption(value);
     return (
-      <label>
-        {field.chainLabel}
-        <select value={chain?.id ?? ""} onChange={(event) => change(event.currentTarget.value)}>
-          <option value="" disabled>请选择{field.chainLabel}</option>
-          {settlementChainOptions.map(({ id, name }) => (
-            <option key={id} value={id}>{name}</option>
-          ))}
-        </select>
-      </label>
+      <FormSelect
+        label={field.chainLabel}
+        options={businessChainOptions}
+        value={chain ? String(chain.id) : ""}
+        onValueChange={change}
+        placeholder={`请选择${field.chainLabel}`}
+        disabled={disabled}
+      />
+    );
+  }
+  if (field.type === "bool") {
+    return (
+      <FormSelect
+        label={<span>{field.name} <small>{field.type}</small></span>}
+        options={booleanOptions}
+        value={value}
+        onValueChange={change}
+        placeholder="请选择"
+        disabled={disabled}
+      />
     );
   }
   if (field.transferIdEncoding) {
@@ -128,12 +153,12 @@ function ParameterField({ field, value, change }: {
       }
     }
     return (
-      <label className={styles.wide}>
+      <label className="form-wide">
         <span>transferId <small>订单号原文或 bytes32</small></span>
         <input value={value} spellCheck={false} autoComplete="off"
           placeholder="例如 ORDER-1001" onChange={(event) => change(event.currentTarget.value)} />
-        {preview && <code className={styles.idPreview}>链上 ID {preview}</code>}
-        {validation && <small className={styles.idError}>{validation}</small>}
+        {preview && <code className="form-value-preview">链上 ID {preview}</code>}
+        {validation && <small className="form-error">{validation}</small>}
       </label>
     );
   }
@@ -146,15 +171,9 @@ function ParameterField({ field, value, change }: {
   const multiline = field.type === "address[]" || field.type === "bytes";
   const localExpiry = field.name === "validUntil" ? formatLocalExpiry(value) : "";
   return (
-    <label className={multiline ? styles.wide : undefined}>
+    <label className={multiline ? "form-wide" : undefined}>
       <span>{field.name} <small>{field.type}</small></span>
-      {field.type === "bool" ? (
-        <select value={value} onChange={(event) => change(event.currentTarget.value)}>
-          <option value="">请选择</option>
-          <option value="true">true</option>
-          <option value="false">false</option>
-        </select>
-      ) : multiline ? (
+      {multiline ? (
         <textarea {...common} onChange={(event) => change(event.currentTarget.value)} rows={2} />
       ) : (
         <input
@@ -206,8 +225,8 @@ export function SettlementInspector() {
   const fieldValues = draft.valuesByOperation[operation.id] ?? {};
   const fields = getSettlementFields(operation);
   const tupleGroups = [...new Set(fields.flatMap((field) => field.group ? [field.group] : []))];
-  const chain = networks.find((option) => option.id === draft.chainId) ?? bttcMainnet;
   const canUseWallet = wallet.ready && wallet.authenticated && Boolean(wallet.address);
+  const formDisabled = !draftReady || activity !== null;
 
   function updateDraft(change: Partial<Draft>) {
     setDraft((current) => ({ ...current, ...change }));
@@ -221,6 +240,17 @@ export function SettlementInspector() {
         [operation.id]: { ...current.valuesByOperation[operation.id], [key]: value },
       },
     }));
+  }
+
+  function changeNetwork(value: string) {
+    const chainId = Number(value);
+    if (!isSupportedChainId(chainId) || inFlight.current) return;
+
+    if (canUseWallet) {
+      void execute("switch", chainId);
+    } else {
+      updateDraft({ chainId });
+    }
   }
 
   function quickFill() {
@@ -244,11 +274,20 @@ export function SettlementInspector() {
 
   function renderField(field: Field) {
     const value = fieldValues[field.key] ?? (field.name === "data" ? "0x" : field.key === "value" ? "0" : "");
-    return <ParameterField key={field.key} field={field} value={value} change={(next) => updateField(field.key, next)} />;
+    return (
+      <ParameterField
+        key={field.key}
+        field={field}
+        value={value}
+        change={(next) => updateField(field.key, next)}
+        disabled={formDisabled}
+      />
+    );
   }
 
-  async function execute(action: Action) {
+  async function execute(action: Action, chainId = draft.chainId) {
     if (!wallet.address || !canUseWallet || inFlight.current) return;
+    const chain = networks.find((option) => option.id === chainId) ?? bttcMainnet;
     inFlight.current = true;
     try {
       setActivity(action);
@@ -265,6 +304,7 @@ export function SettlementInspector() {
       }
       const { reader, writer } = await getSettlementClients(chain, connection);
       if (!call) {
+        updateDraft({ chainId: chain.id });
         setResult({ status: "success", message: `钱包已连接到 ${chain.name}（${chain.id}）。` });
         return;
       }
@@ -305,7 +345,8 @@ export function SettlementInspector() {
         setResult({ status: "pending", message: "交易已广播，暂未取得回执。请用交易哈希查看状态。", transaction, details });
       }
     } catch (error) {
-      setResult({ status: "error", message: settlementErrorMessage(error, operation) });
+      const message = settlementErrorMessage(error, operation);
+      setResult({ status: "error", message: action === "switch" ? `切换钱包网络失败：${message}` : message });
     } finally {
       inFlight.current = false;
       setActivity(null);
@@ -313,67 +354,58 @@ export function SettlementInspector() {
   }
 
   return (
-    <section className={styles.page} aria-labelledby="settlement-title">
-      <header className={styles.heading}>
+    <section className="feature-stack" aria-labelledby="settlement-title">
+      <header className="feature-heading">
         <h1 id="settlement-title">结算合约调试</h1>
       </header>
-      <form className={styles.form} onSubmit={(event) => event.preventDefault()}>
-        <fieldset disabled={!draftReady || activity !== null} className={styles.card}>
+      <form className="form-stack" onSubmit={(event) => event.preventDefault()}>
+        <fieldset disabled={formDisabled} className="form-panel">
           <legend>结算配置</legend>
-          <div className={styles.grid}>
-            <label className={styles.wide}>
+          <div className="form-grid">
+            <label className="form-wide">
               结算合约地址
               <input className="mono" spellCheck={false} autoComplete="off" value={draft.settlementAddress}
                 onChange={(event) => updateDraft({ settlementAddress: event.currentTarget.value })} />
             </label>
-            <label>
-              结算网络
-              <select value={draft.chainId} onChange={(event) => {
-                const next = Number(event.currentTarget.value);
-                if (isSupportedChainId(next)) updateDraft({ chainId: next });
-              }}>
-                {networks.map((network) => <option key={network.id} value={network.id}>{network.name}（{network.id}）</option>)}
-              </select>
-            </label>
-            <div className={styles.wallet}>
+            <FormSelect
+              label="结算网络"
+              options={networkOptions}
+              value={String(draft.chainId)}
+              onValueChange={changeNetwork}
+              disabled={formDisabled}
+            />
+            <div className="form-wallet">
               {canUseWallet ? (
-                <>
-                  <span className="mono">{wallet.address}</span>
-                  <button type="button" className="secondary-button compact" onClick={() => void execute("switch")}>切换钱包网络</button>
-                </>
+                <span className="mono">{wallet.address}</span>
               ) : (
                 <span>{wallet.ready ? "请通过右上角登录钱包。" : "正在初始化钱包…"}</span>
               )}
             </div>
           </div>
         </fieldset>
-        <fieldset disabled={!draftReady || activity !== null} className={styles.card}>
+        <fieldset disabled={formDisabled} className="form-panel">
           <legend>合约操作</legend>
-          <div className={styles.grid}>
-            <label className={styles.wide}>
-              选择方法
-              <select value={operation.id} onChange={(event) => updateDraft({ operation: event.currentTarget.value })}>
-                {operationGroups.map((group) => (
-                  <optgroup key={group} label={group}>
-                    {settlementOperations.filter((item) => item.group === group).map((item) => (
-                      <option key={item.id} value={item.id}>{item.method.name}</option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </label>
-            {descriptions[operation.id] && <p className={`${styles.hint} ${styles.wide}`}>{descriptions[operation.id]}</p>}
+          <div className="form-grid">
+            <FormSelect
+              className="form-wide"
+              label="选择方法"
+              options={operationOptions}
+              value={operation.id}
+              onValueChange={(operation) => updateDraft({ operation })}
+              disabled={formDisabled}
+            />
+            {descriptions[operation.id] && <p className="form-hint form-wide">{descriptions[operation.id]}</p>}
             {operation.id === "send" && (
-              <div className={`${styles.quickFill} ${styles.wide}`}>
+              <div className="form-assist form-wide">
                 <button className="secondary-button compact" type="button" onClick={quickFill}>快速填写</button>
-                <p className={styles.hint}>
+                <p className="form-hint">
                   只填空白参数，有效期为当前时间起 {SEND_DEBUG_VALIDITY_MINUTES} 分钟。随机 proof 仅供调试，无法通过业务验签。
                 </p>
-                {quickFillStatus && <p className={styles.hint} role="status">{quickFillStatus}</p>}
+                {quickFillStatus && <p className="form-hint" role="status">{quickFillStatus}</p>}
               </div>
             )}
             {operation.isToken && (
-              <label className={styles.wide}>
+              <label className="form-wide">
                 ERC-20 合约地址
                 <input className="mono" spellCheck={false} value={draft.tokenAddress} placeholder="0x…"
                   onChange={(event) => updateDraft({ tokenAddress: event.currentTarget.value })} />
@@ -381,13 +413,13 @@ export function SettlementInspector() {
             )}
             {fields.filter((field) => !field.group).map(renderField)}
             {tupleGroups.map((name) => (
-              <fieldset key={name} className={`${styles.tuple} ${styles.wide}`}>
+              <fieldset key={name} className="form-panel form-wide">
                 <legend>{name}</legend>
-                <div className={styles.grid}>{fields.filter((field) => field.group === name).map(renderField)}</div>
+                <div className="form-grid">{fields.filter((field) => field.group === name).map(renderField)}</div>
               </fieldset>
             ))}
           </div>
-          <div className={styles.actions}>
+          <div className="form-actions">
             {operation.isRead ? (
               <button className="primary-button" type="button" disabled={!canUseWallet} onClick={() => void execute("read")}>查询</button>
             ) : (
@@ -397,12 +429,12 @@ export function SettlementInspector() {
               </>
             )}
           </div>
-          <p className={styles.hint}>{storageAvailable ? "当前标签页的草稿会在刷新后恢复。" : "浏览器无法保存草稿，刷新前请备份参数。"}</p>
+          <p className="form-hint">{storageAvailable ? "当前标签页的草稿会在刷新后恢复。" : "浏览器无法保存草稿，刷新前请备份参数。"}</p>
         </fieldset>
       </form>
       {result && (
-        <section className={styles.output} aria-live="polite" aria-label="执行结果">
-          <p className={styles[result.status]}>{result.message}</p>
+        <section className="form-output" aria-live="polite" aria-label="执行结果">
+          <p data-status={result.status}>{result.message}</p>
           {result.transaction && (
             <a className="mono" href={`${result.transaction.explorer}/tx/${result.transaction.hash}`} target="_blank" rel="noreferrer">
               {result.transaction.hash}
