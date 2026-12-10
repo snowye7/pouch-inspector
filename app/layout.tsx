@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { House, WalletCards } from "lucide-react";
+import { ArrowLeftRight, House, WalletCards } from "lucide-react";
 import { AppHeader } from "@/components/app-chrome";
 import { ModuleNavigation } from "@/components/module-navigation";
 import { Providers } from "@/components/providers";
@@ -24,6 +24,7 @@ export const metadata: Metadata = {
 const navigationItems = [
   { href: "/", label: "首页", icon: <House size={17} aria-hidden="true" /> },
   { href: "/pouch", label: "小荷包", icon: <WalletCards size={17} aria-hidden="true" /> },
+  { href: "/settlement", label: "结算合约", icon: <ArrowLeftRight size={17} aria-hidden="true" /> },
 ];
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
