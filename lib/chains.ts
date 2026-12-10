@@ -137,7 +137,7 @@ export const bttcMainnet = defineChain({
   nativeCurrency: { name: "BitTorrent", symbol: "BTT", decimals: 18 },
   rpcUrls: { default: { http: bttcMainnetRpcUrls } },
   blockExplorers: {
-    default: { name: "BTTCScan", url: "https://scan.bittorrentchain.io" },
+    default: { name: "BTTCScan", url: "https://bttcscan.com" },
   },
 });
 
